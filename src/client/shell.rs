@@ -16,6 +16,7 @@ mod endpoint_navigation;
 mod endpoint_notices;
 mod endpoint_sidebar;
 mod endpoints;
+mod fork_copy_link; // fork: FORK.md 0006
 mod fork_main_agent; // fork: FORK.md 0004
 mod fork_settle;
 mod fork_threads; // fork: FORK.md 0005

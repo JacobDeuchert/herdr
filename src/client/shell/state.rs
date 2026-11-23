@@ -669,6 +669,8 @@ pub(super) enum PendingEndpointKind {
         inner_rect: Rect,
         fallback_events: Vec<crossterm::event::MouseEvent>,
     },
+    // fork: FORK.md 0006
+    ForkCopyLinkActivate,
     CopyMotion {
         pane_id: String,
         origin: crate::api::schema::PaneTextPoint,

@@ -2511,3 +2511,88 @@ fn copy_mode_ctrl_c_exits_without_copying() {
         "ctrl+c must not copy the selection"
     );
 }
+
+// fork: see FORK.md patch 0006
+fn fork_copy_link_request(
+    actions: &[ClientShellAction],
+) -> Option<(String, crate::api::schema::PaneLinkActivateParams)> {
+    actions.iter().find_map(|action| match action {
+        ClientShellAction::Endpoint { request, .. } => match &request.method {
+            crate::api::schema::Method::PaneLinkActivate(params) => {
+                Some((request.id.clone(), params.clone()))
+            }
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+// fork: see FORK.md patch 0006
+#[test]
+fn copy_mode_link_enter_opens_link_under_cursor() {
+    let mut state = fork_copy_mode_state();
+    state.handle_input_bytes(b"o");
+    let cursor = fork_cursor(&state);
+
+    let enter = state.handle_input_bytes(b"\r");
+
+    assert_eq!(state.mode, ClientShellMode::Terminal);
+    let (request_id, params) =
+        fork_copy_link_request(&enter.actions).expect("link activation request");
+    assert_eq!(u32::from(params.viewport_row), cursor.0);
+    assert_eq!(u32::from(params.col), cursor.1);
+    assert_eq!(params.content_revision, None);
+    assert!(params.offset_from_bottom.is_some());
+
+    let (_, actions) = state.handle_endpoint_result(
+        "boot-1",
+        &request_id,
+        Ok(crate::api::schema::ResponseResult::PaneLinkActivated {
+            url: Some("https://example.test".to_owned()),
+            handled: false,
+        }),
+    );
+    assert!(matches!(
+        &actions[..],
+        [ClientShellAction::OpenSafeWebUrl(url)] if url == "https://example.test"
+    ));
+}
+
+// fork: see FORK.md patch 0006
+#[test]
+fn copy_mode_link_enter_ignores_unsafe_handled_and_missing_links() {
+    for result in [
+        crate::api::schema::ResponseResult::PaneLinkActivated {
+            url: Some("file:///etc/passwd".to_owned()),
+            handled: false,
+        },
+        crate::api::schema::ResponseResult::PaneLinkActivated {
+            url: Some("https://example.test".to_owned()),
+            handled: true,
+        },
+        crate::api::schema::ResponseResult::PaneLinkActivated {
+            url: None,
+            handled: false,
+        },
+    ] {
+        let mut state = fork_copy_mode_state();
+        let enter = state.handle_input_bytes(b"\r");
+        let (request_id, _) =
+            fork_copy_link_request(&enter.actions).expect("link activation request");
+        let (_, actions) = state.handle_endpoint_result("boot-1", &request_id, Ok(result));
+        assert!(actions.is_empty(), "{actions:?}");
+    }
+}
+
+// fork: see FORK.md patch 0006
+#[test]
+fn copy_mode_link_enter_with_selection_copies_instead() {
+    let mut state = fork_copy_mode_state();
+    state.handle_input_bytes(b"v");
+    state.handle_input_bytes(b"o");
+
+    let enter = state.handle_input_bytes(b"\r");
+
+    assert_eq!(state.mode, ClientShellMode::Terminal);
+    assert!(fork_copy_link_request(&enter.actions).is_none());
+}

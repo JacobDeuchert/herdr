@@ -573,6 +573,10 @@ impl ClientShellState {
         match pending.kind {
             PendingEndpointKind::Generic => {}
             PendingEndpointKind::PaneLinkResolve { .. } => unreachable!("handled above"),
+            // fork: FORK.md 0006
+            PendingEndpointKind::ForkCopyLinkActivate => {
+                return self.fork_complete_copy_link(result);
+            }
             PendingEndpointKind::ProductAnnouncementDismiss { version, id } => {
                 return match result {
                     Ok(_) => (false, Vec::new()),

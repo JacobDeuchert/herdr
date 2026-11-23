@@ -141,6 +141,7 @@ impl ClientShellState {
             }
             KeyCode::Enter => {
                 if !self.defer_copy_until_search_result() {
+                    self.fork_copy_link_enter(outcome); // fork: FORK.md 0006
                     self.exit_copy_mode(true, outcome);
                 }
                 return;

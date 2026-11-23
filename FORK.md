@@ -69,6 +69,9 @@ Patch 0005 is a feature for the same reason, and it also needs server facts
 plugins cannot add to the client-shell projection (the pane's resume command,
 a per-workspace history of them) plus one new client-shell method.
 
+Patch 0006 is a copy-mode key, so discussion #587 would not cover it: the key
+needs a new action (open link at cursor), not a rebinding.
+
 ---
 
 ## 0001 ctrl+c exits copy mode
@@ -817,6 +820,59 @@ Closing a matching T3 pane offers **Enter: close only**, **s: settle &
 close**, and **Esc: cancel**, including with `confirm_close` off. A failed
 helper, timeout or changed target leaves the pane open. The thread list
 continues to refresh from the read-only feed.
+
+---
+
+## 0006 Enter in copy mode opens the link under the cursor
+
+status: active
+
+upstream base: `ee5bfb50`
+
+local files:
+
+- `src/client/shell/fork_copy_link.rs` (new) — request and completion
+- `src/client/shell/tests/copy.rs` — `copy_mode_link_*` tests
+
+touched upstream files (each hook is marked `// fork: FORK.md 0006`):
+
+| file | anchor | hook |
+| --- | --- | --- |
+| `src/client/shell.rs` | `mod` list | `mod fork_copy_link;` |
+| `src/client/shell/copy_mode.rs` | `route_copy_mode_key`, the `KeyCode::Enter` arm, inside `if !self.defer_copy_until_search_result()` | `self.fork_copy_link_enter(outcome);` before `exit_copy_mode(true, …)` |
+| `src/client/shell/state.rs` | `PendingEndpointKind`, after `PaneLinkActivate` | `ForkCopyLinkActivate` variant |
+| `src/client/shell/actions.rs` | `handle_endpoint_result`, the `match pending.kind` arm after `PaneLinkResolve` | dispatch to `fork_complete_copy_link` |
+| `src/client/shell/worktrees.rs` | the exhaustive `(kind, Err(_)) => true` list | `ForkCopyLinkActivate` |
+
+reason: links in agent output (OSC 8 from Claude Code / gh, plain URLs) were
+only reachable by ctrl+click. Keyboard-first: move the copy cursor onto the
+link and press Enter.
+
+behaviour: Enter does what it did before (copy the selection or current search
+match, then exit). **Only when it would copy nothing** (no selection and no
+current search match) it also sends `pane.link.activate` for the cursor cell,
+which is the same server method ctrl+click uses. The server resolves OSC 8
+targets and plain-text URLs and runs plugin link handlers. The client opens the
+result via `OpenSafeWebUrl` (http/https only). Without a link, Enter just exits
+as before. The key is Enter, not ctrl+Enter: Enter with nothing selected was a
+no-op exit, and ctrl+Enter only arrives as a separate key when the host
+terminal reports it through the kitty keyboard protocol.
+
+design notes: the request carries `offset_from_bottom` (the copy-mode
+viewport) but no `content_revision`, because agent panes repaint all the time
+and a pinned revision would come back `stale_content` most of the time. The
+scroll-back request from `exit_copy_mode` is queued after the link request, so
+the server still reads the copy-mode viewport. A stale response is silent.
+
+conflict risk: low. One line in the Enter arm, one enum variant and two match arms.
+
+remove when: upstream ships an "open link at cursor" in copy mode.
+
+verification:
+
+```sh
+cargo test --locked --bin herdr copy_mode_link
+```
 
 ## Not patched, deliberately
 
