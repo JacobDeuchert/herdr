@@ -565,13 +565,19 @@ command = "t3t -r {thread}"      # pane command; {thread} = thread id
   not the shown one, the client shows it first (workspace/pane target) and
   finishes the open on the client timer once its surface is up (20 s
   limit).
-- `pane.run_command` (new client-shell method, additive): composes
-  `pane.split` next to `replace_pane_id` + `pane.close` of it (in-place
-  restart), or `pane.split` of the workspace's focused pane, or
-  `workspace.create`; then types the command + CR into the new shell (as
-  agent resume restore does) and focuses the pane, which moves the client
-  shell there. One line, no control characters, ≤4 KiB. Older servers do not
-  advertise it; the client then shows "Update and restart it".
+- `pane.run_command` (new client-shell method, additive): a command pane
+  split next to `replace_pane_id` + `pane.close` of it (in-place restart),
+  or split off the workspace's focused pane, or `workspace.create` + a split
+  off its root shell + `pane.close` of that shell; then focuses the pane,
+  which moves the client shell there. The command pane runs `/bin/sh -c`
+  on the command (`fork_split_command`, via
+  `Workspace::split_pane_argv_command` like plugin panes) rather than typing
+  it into an interactive shell, so no prompt or echoed command line shows
+  above t3t (and no shell history save, which failed on the dev VM's
+  bind-mounted history file). The pane closes with the command; a non-zero
+  exit waits for Enter so the error stays readable. One line, no control
+  characters, ≤4 KiB. Older servers do not advertise it; the client then
+  shows "Update and restart it".
 
 design notes: reading is client-only (D39). The inbox rules run in the
 client on fields tkd precomputes (spec §8): everything that changes only on
@@ -750,9 +756,8 @@ project_command = "cd {dir} && exec t3t"              # default; {dir} = project
   without it the new workspace sat in the workspace list until the first
   prompt and then jumped to the thread panel (workflow-hub D41 amendment
   2026-11-17).
-- `pane.run_command` types the command + CR into the new pane's
-  interactive shell (`pane.send_text`), so `new_command` is shell syntax
-  and needs no `sh -c`. A fresh `t3t` is a draft and reports its thread
+- `pane.run_command` runs the command under `/bin/sh -c`, so `new_command`
+  is POSIX shell syntax and needs no `sh -c` of its own. A fresh `t3t` is a draft and reports its thread
   only after the first prompt; until then its pane is not a thread pane.
 
 design notes: the picker is not a `ClientShellOverlay` variant (that enum is

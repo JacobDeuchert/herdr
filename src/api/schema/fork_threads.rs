@@ -10,8 +10,10 @@ use serde::{Deserialize, Serialize};
 /// - `workspace_id`: split off that workspace's focused pane;
 /// - neither: a new workspace with `cwd` and `label`.
 ///
-/// The command is typed into the new pane's shell, the same way a restored
-/// agent session is resumed. Answers with the new pane.
+/// The new pane runs the command under `sh -c` instead of an interactive
+/// shell, so no prompt or echoed command line shows above the program, and
+/// the pane closes when the command ends (on a non-zero exit only after
+/// Enter, so the error stays readable). Answers with the new pane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PaneRunCommandParams {
     pub command: String,

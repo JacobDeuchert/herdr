@@ -21,13 +21,15 @@
 //! metadata tokens: after a server restart it is rebuilt as restored agents
 //! report again.
 //!
-//! `pane.run_command` opens a thread: it composes `pane.split` /
-//! `workspace.create`, `pane.close`, `pane.send_text` and `pane.focus` through
-//! the regular API dispatcher instead of touching layout internals.
+//! `pane.run_command` opens a thread: it composes `workspace.create`,
+//! `pane.close` and `pane.focus` through the regular API dispatcher. The one
+//! step the API has no method for is a split whose pane runs a command instead
+//! of a shell; `fork_split_command` does that with the workspace call plugin
+//! panes use, so the command is never typed into (and echoed by) a shell.
 
 use crate::api::schema::{
-    Method, PaneInfo, PaneRunCommandParams, PaneSendTextParams, PaneSplitParams, PaneTarget,
-    Request, ResponseResult, SplitDirection, SuccessResponse, WorkspaceCreateParams,
+    EventData, EventEnvelope, EventKind, Method, PaneInfo, PaneRunCommandParams, PaneTarget,
+    Request, ResponseResult, SuccessResponse, WorkspaceCreateParams,
 };
 
 /// Workspace token: resume commands reported in the workspace, one per line.
@@ -171,47 +173,29 @@ impl crate::app::App {
         {
             return Err("command must be one non-empty line".into());
         }
+        let argv = command_argv(command);
+        let cwd = params
+            .cwd
+            .clone()
+            .filter(|cwd| std::path::Path::new(cwd).is_dir());
         let pane = if let Some(replace) = params.replace_pane_id.clone() {
-            let ResponseResult::PaneInfo { pane } =
-                self.fork_call(Method::PaneSplit(PaneSplitParams {
-                    workspace_id: None,
-                    target_pane_id: Some(replace.clone()),
-                    direction: SplitDirection::Right,
-                    ratio: None,
-                    cwd: None,
-                    focus: params.focus,
-                    right_click: Default::default(),
-                    env: Default::default(),
-                }))?
-            else {
-                return Err("pane.split answered unexpectedly".into());
-            };
+            let pane = self.fork_split_command(&replace, &argv, None, params.focus)?;
             self.fork_call(Method::PaneClose(PaneTarget { pane_id: replace }))?;
             pane
         } else if let Some(workspace_id) = params.workspace_id.clone() {
-            let ResponseResult::PaneInfo { pane } =
-                self.fork_call(Method::PaneSplit(PaneSplitParams {
-                    workspace_id: Some(workspace_id),
-                    target_pane_id: None,
-                    direction: SplitDirection::Right,
-                    ratio: None,
-                    cwd: None,
-                    focus: params.focus,
-                    right_click: Default::default(),
-                    env: Default::default(),
-                }))?
-            else {
-                return Err("pane.split answered unexpectedly".into());
-            };
-            pane
+            let target = self
+                .parse_workspace_id(&workspace_id)
+                .and_then(|ws_idx| {
+                    let pane_id = self.state.workspaces.get(ws_idx)?.focused_pane_id()?;
+                    self.public_pane_id(ws_idx, pane_id)
+                })
+                .ok_or_else(|| format!("workspace {workspace_id} not found"))?;
+            self.fork_split_command(&target, &argv, None, params.focus)?
         } else {
             let ResponseResult::WorkspaceCreated { root_pane, .. } =
                 self.fork_call(Method::WorkspaceCreate(WorkspaceCreateParams {
                     source_workspace_id: None,
-                    cwd: params
-                        .cwd
-                        .clone()
-                        .filter(|cwd| std::path::Path::new(cwd).is_dir()),
+                    cwd: cwd.clone(),
                     focus: params.focus,
                     label: params
                         .label
@@ -224,19 +208,109 @@ impl crate::app::App {
                 return Err("workspace.create answered unexpectedly".into());
             };
             self.fork_mark_draft(&root_pane.workspace_id, params.label.as_deref());
-            root_pane
+            // workspace.create always starts a shell; the command pane takes its place.
+            let pane = self.fork_split_command(&root_pane.pane_id, &argv, cwd, params.focus)?;
+            self.fork_call(Method::PaneClose(PaneTarget {
+                pane_id: root_pane.pane_id,
+            }))?;
+            pane
         };
-        self.fork_call(Method::PaneSendText(PaneSendTextParams {
-            pane_id: pane.pane_id.clone(),
-            text: format!("{command}\r"),
-        }))?;
         if params.focus {
             self.fork_call(Method::PaneFocus(PaneTarget {
                 pane_id: pane.pane_id.clone(),
             }))?;
         }
+        // Closing the pane it replaced can renumber it; answer with the current info.
+        Ok(self
+            .parse_pane_id(&pane.pane_id)
+            .and_then(|(ws_idx, pane_id)| self.pane_info(ws_idx, pane_id))
+            .unwrap_or(pane))
+    }
+
+    /// Splits `target` (a public pane id) to the right with a pane whose
+    /// process is `argv` itself, the way plugin panes start. There is no
+    /// interactive shell in it, so no prompt and no echoed command line.
+    fn fork_split_command(
+        &mut self,
+        target: &str,
+        argv: &[String],
+        cwd: Option<String>,
+        focus: bool,
+    ) -> Result<PaneInfo, String> {
+        let not_found = || format!("pane {target} not found");
+        let (ws_idx, target_pane) = self.parse_pane_id(target).ok_or_else(not_found)?;
+        let direction = ratatui::layout::Direction::Horizontal;
+        let (rows, cols) = self
+            .state
+            .new_pane_size(crate::ui::NewPanePlacement::Split {
+                ws_idx,
+                target: target_pane,
+                direction,
+                ratio: 0.5,
+            });
+        let cwd = cwd.map(std::path::PathBuf::from).unwrap_or_else(|| {
+            let follow_cwd = self.launch_cwd_for_pane_in_workspace(ws_idx, target_pane);
+            self.resolve_new_terminal_cwd(follow_cwd)
+        });
+        let scrollback_limit_bytes = self.state.pane_scrollback_limit_bytes;
+        let host_terminal_theme = self.state.host_terminal_theme;
+        let host_terminal_appearance = self.pane_host_terminal_appearance();
+        let previous_focus = self.state.current_pane_focus_target();
+        let ws = self.state.workspaces.get_mut(ws_idx).ok_or_else(not_found)?;
+        let (tab_idx, new_pane) = ws
+            .split_pane_argv_command(
+                target_pane,
+                direction,
+                rows,
+                cols,
+                Some(cwd),
+                argv,
+                Vec::new(),
+                scrollback_limit_bytes,
+                host_terminal_theme,
+                host_terminal_appearance,
+                focus,
+            )
+            .ok_or_else(not_found)?
+            .map_err(|err| err.to_string())?;
+        if focus {
+            self.state.switch_workspace_tab(ws_idx, tab_idx);
+            self.state
+                .record_pane_focus_change(previous_focus, ws_idx, new_pane.pane_id);
+            self.state.mode = crate::app::Mode::Terminal;
+        }
+        let new_pane_id = new_pane.pane_id;
+        self.terminal_runtimes
+            .insert(new_pane.terminal.id.clone(), new_pane.runtime);
+        self.state.remove_alias_shadowed_by_new_pane(new_pane_id);
+        self.state
+            .terminals
+            .insert(new_pane.terminal.id.clone(), new_pane.terminal);
+        self.schedule_session_save();
+        let pane = self
+            .pane_info(ws_idx, new_pane_id)
+            .ok_or_else(|| "new pane vanished".to_owned())?;
+        self.emit_event(EventEnvelope {
+            event: EventKind::PaneCreated,
+            data: EventData::PaneCreated { pane: pane.clone() },
+        });
+        self.emit_layout_updated_event(ws_idx, tab_idx);
         Ok(pane)
     }
+}
+
+/// The argv a `pane.run_command` pane starts with: `command` under `sh -c`.
+/// A failing command (`tk dir` on an unknown ticket, say) holds the pane open
+/// until Enter, so its error stays readable; on success, or after `exec`,
+/// the pane closes with the program.
+fn command_argv(command: &str) -> Vec<String> {
+    let script = format!(
+        "{command}\n\
+         s=$?\n\
+         [ \"$s\" -eq 0 ] || {{ printf '\\n[exit %s] press Enter to close' \"$s\"; read -r _; }}\n\
+         exit \"$s\""
+    );
+    vec!["/bin/sh".into(), "-c".into(), script]
 }
 
 #[cfg(test)]

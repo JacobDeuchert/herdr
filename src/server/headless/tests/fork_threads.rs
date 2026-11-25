@@ -106,7 +106,7 @@ async fn threads_run_command_restarts_a_pane_in_place() {
     let response = call(
         &mut server,
         api::schema::Method::PaneRunCommand(api::schema::PaneRunCommandParams {
-            command: "true".into(),
+            command: "sleep 30".into(),
             replace_pane_id: Some(old_pane.clone()),
             workspace_id: None,
             cwd: None,
@@ -135,6 +135,17 @@ async fn threads_run_command_restarts_a_pane_in_place() {
             .public_pane_id(0, workspace.focused_pane_id().unwrap()),
         Some(new_pane)
     );
+    // The command is the pane process, not keystrokes typed into a shell.
+    let terminal_id = &workspace
+        .pane_state(workspace.focused_pane_id().unwrap())
+        .unwrap()
+        .attached_terminal_id;
+    let argv = server.app.state.terminals[terminal_id]
+        .launch_argv
+        .clone()
+        .expect("command pane");
+    assert_eq!(argv[..2], ["/bin/sh".to_owned(), "-c".to_owned()]);
+    assert!(argv[2].starts_with("sleep 30\n"), "{argv:?}");
 }
 
 #[tokio::test]
@@ -147,7 +158,7 @@ async fn threads_run_command_creates_a_labelled_workspace() {
     let response = call(
         &mut server,
         api::schema::Method::PaneRunCommand(api::schema::PaneRunCommandParams {
-            command: "true".into(),
+            command: "sleep 30".into(),
             replace_pane_id: None,
             workspace_id: None,
             cwd: Some(cwd),
