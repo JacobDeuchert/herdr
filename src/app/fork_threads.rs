@@ -18,8 +18,9 @@
 //!
 //! All three keys contain a dot, which `*.report_metadata` rejects, so API callers
 //! can neither forge nor clear them. The history is in-memory only, like all
-//! metadata tokens: after a server restart it is rebuilt as restored agents
-//! report again.
+//! metadata tokens: after a server restart (or live handoff) it is reseeded
+//! from the resume commands the restored panes saved, so a thread workspace
+//! stays hidden even when its agent cannot start yet (t3t before `t3 serve`).
 //!
 //! `pane.run_command` opens a thread: it composes `workspace.create`,
 //! `pane.close` and `pane.focus` through the regular API dispatcher. The one
@@ -91,6 +92,20 @@ impl crate::app::AppState {
             workspace
                 .metadata_tokens
                 .patch(patch, None, std::time::Instant::now());
+        }
+    }
+
+    /// Hook after a session restore: seeds every workspace's history from
+    /// the resume commands its restored panes carry, before any of them runs.
+    pub(crate) fn fork_seed_restored_sessions(&mut self) {
+        let panes = self
+            .workspaces
+            .iter()
+            .flat_map(|workspace| workspace.tabs.iter())
+            .flat_map(|tab| tab.layout.pane_ids())
+            .collect::<Vec<_>>();
+        for pane_id in panes {
+            self.fork_record_session_command(pane_id);
         }
     }
 }

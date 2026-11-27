@@ -698,6 +698,7 @@ impl App {
         };
         app.configure_tab_bar_status(&config.ui.tab_bar_right, &config.ui.tab_bar_right_separator);
         app.configure_window_title(&config.ui.window_title);
+        app.state.fork_seed_restored_sessions(); // fork: FORK.md 0005
         app.refresh_restored_workspace_git_metadata();
         Ok(app)
     }
@@ -761,6 +762,7 @@ impl App {
                 .get(idx)
                 .and_then(|ws| ws.focused_pane_id().map(|pane_id| (idx, pane_id)))
         });
+        app.state.fork_seed_restored_sessions(); // fork: FORK.md 0005
         app.refresh_restored_workspace_git_metadata();
         Ok(app)
     }

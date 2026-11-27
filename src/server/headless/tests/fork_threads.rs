@@ -203,3 +203,44 @@ async fn threads_run_command_creates_a_labelled_workspace() {
     assert_eq!(rejected["error"]["code"], "pane_run_failed");
     assert_eq!(server.app.state.workspaces.len(), 3);
 }
+
+#[test]
+fn threads_restored_resume_commands_seed_the_history_without_a_report() {
+    let (writer, _control_rx, _render_rx) = test_client_writer();
+    let (mut server, pane_id) = completion_guard_server(writer);
+    // What persist::restore leaves on a pane whose snapshot saved `agent_resume`.
+    let terminal_id = server.app.state.workspaces[0]
+        .pane_state(pane_id)
+        .unwrap()
+        .attached_terminal_id
+        .clone();
+    server
+        .app
+        .state
+        .terminals
+        .get_mut(&terminal_id)
+        .unwrap()
+        .restore_reported_resume(crate::agent_resume::ReportedAgentResume {
+            source: "t3code-tui".into(),
+            agent: "t3code".into(),
+            argv: vec!["t3t".into(), "-r".into(), "restored".into()],
+        });
+
+    server.app.state.fork_seed_restored_sessions();
+
+    let snapshot = crate::server::client_shell::snapshot(&server.app, "boot", 1, None, None);
+    assert_eq!(
+        token(
+            &snapshot.workspaces[0].tokens,
+            crate::app::FORK_SESSIONS_TOKEN
+        ),
+        Some("t3t -r restored")
+    );
+    assert_eq!(
+        token(
+            &snapshot.workspaces[1].tokens,
+            crate::app::FORK_SESSIONS_TOKEN
+        ),
+        None
+    );
+}

@@ -423,6 +423,7 @@ touched upstream files (each hook is marked `// fork: FORK.md 0005`):
 | `src/client/mod.rs` | `ClientLoopEvent::Timer`, next to `tick_notifications` | `shell.fork_threads_tick(&mut outcome)` |
 | `src/client/shell/tests/mod.rs` | test `mod` list | `mod fork_threads;` |
 | `src/app/mod.rs` | `mod` list; after `pub use state::{…}` | `mod fork_threads;`, re-export the two token keys |
+| `src/app/mod.rs` | `new` and `new_from_handoff`, just before `refresh_restored_workspace_git_metadata()` | `app.state.fork_seed_restored_sessions()` (2026-11-27) |
 | `src/app/actions.rs` | `AppEvent::AgentResumeReported` arm of `handle_app_event` | `fork_record_session_command(pane_id)` after the update |
 | `src/app/api.rs` | app-mode `match`, after `PaneClose` | dispatch `PaneRunCommand` |
 | `src/api/schema.rs` | `mod`/`pub use` lists; `define_operations!` after `PaneClose` | `fork_threads`; `PaneRunCommand => "pane.run_command", true, true` |
@@ -549,6 +550,11 @@ command = "t3t -r {thread}"      # pane command; {thread} = thread id
   `{thread}`; so `t3t --server x -r <id>` matches too). Keys contain a dot,
   which `*.report_metadata` rejects: API callers cannot forge or clear them.
   Workspace metadata is in-memory, so the mapping dies with the workspace.
+  On a session restore or live handoff (2026-11-27) the history is reseeded
+  from the resume commands the restored panes saved (`agent_resume` in
+  `session.json`), before any pane runs: a thread workspace stays hidden
+  even when its `t3t` exits at once because `t3 serve` is not up yet
+  (boot order) and never reports again.
 - Drafts (2026-11-17, see the addendum): `workspace_entries` also drops a
   workspace with the token `fork.draft`, and the panel lists it as a draft
   row above the inbox.
@@ -597,7 +603,8 @@ stay untouched; the panel reuses the agents section's hit fields and scroll
 offset instead of adding its own.
 
 known gaps: the history is not persisted: after a server restart (or live
-handoff) a workspace only knows the threads its restored panes report again.
+handoff) a workspace knows only the threads its restored panes saved as
+their last resume command (reseeded, 2026-11-27), not older ones.
 Hiding matches any machine, so a local pane reporting a listed thread hides
 that local workspace too, while rows always open on `machine`. The mobile
 layout (narrow terminal) still lists herdr's agents in its switcher, though
