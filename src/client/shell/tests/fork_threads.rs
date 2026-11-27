@@ -870,8 +870,19 @@ fn threads_mapped_workspaces_hide_until_their_threads_leave_the_list() {
     assert_eq!(state.hits.workspaces.len(), 3);
 }
 
-/// mapped_snapshot plus ws_4, a draft labelled `t13` (focused).
+/// mapped_snapshot plus ws_4, a draft labelled `t13` (focused) whose t3t
+/// has a prompt typed.
 fn draft_snapshot() -> ClientShellSnapshot {
+    let mut projected = untouched_draft_snapshot();
+    let mut t3t = agent("pane_4", "ws_4", None, true);
+    t3t.tokens = vec![(crate::app::FORK_DRAFT_PROMPT_TOKEN.to_owned(), "1".to_owned())];
+    projected.agents.push(t3t);
+    projected
+}
+
+/// mapped_snapshot plus ws_4, a draft labelled `t13` (focused) nobody typed
+/// into yet.
+fn untouched_draft_snapshot() -> ClientShellSnapshot {
     let mut projected = mapped_snapshot();
     let mut draft = projected.workspaces[0].clone();
     draft.workspace_id = "ws_4".into();
@@ -924,6 +935,33 @@ fn threads_draft_workspaces_hide_and_show_as_draft_rows() {
     fork_threads::update_view(|view| view.enabled = false);
     state.compose(100, 30).unwrap();
     assert_eq!(state.hits.workspaces.len(), 4);
+}
+
+#[test]
+fn threads_untouched_draft_stays_hidden_without_a_row() {
+    fork_threads::set_view_for_test(sample_threads(), false);
+    let mut state = ClientShellState::new(threads_config(""));
+    state.config.palette = Palette::terminal();
+    let mut projected = untouched_draft_snapshot();
+    projected
+        .agents
+        .push(agent("pane_4", "ws_4", None, true));
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(surface());
+    let rows = frame_rows(&state.compose(100, 30).unwrap());
+    let listed = state
+        .hits
+        .workspaces
+        .iter()
+        .map(|hit| hit.workspace_id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(listed, ["ws_1", "ws_3"], "the draft is not in the list");
+    assert!(!rows.iter().any(|row| row.contains("t13")), "{rows:#?}");
+    assert!(!state
+        .hits
+        .fork_threads
+        .iter()
+        .any(|hit| matches!(hit.target, fork_threads::ThreadHitTarget::Draft(_))));
 }
 
 #[test]

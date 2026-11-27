@@ -18,6 +18,78 @@ fn report_resume(server: &mut HeadlessServer, pane_id: &str, seq: u64, thread: &
     );
 }
 
+fn report_draft_prompt(server: &mut HeadlessServer, pane_id: &str, seq: u64) {
+    completion_guard_api_report(
+        server,
+        api::schema::Method::PaneReportMetadata(api::schema::PaneReportMetadataParams {
+            pane_id: pane_id.into(),
+            source: "t3code-tui".into(),
+            agent: None,
+            applies_to_source: None,
+            title: None,
+            display_agent: None,
+            state_labels: Default::default(),
+            tokens: [(crate::app::FORK_DRAFT_PROMPT_TOKEN.to_owned(), Some("1".into()))].into(),
+            clear_title: false,
+            clear_display_agent: false,
+            clear_state_labels: false,
+            seq: Some(seq),
+            ttl_ms: None,
+        }),
+    );
+}
+
+fn run_new(server: &mut HeadlessServer, label: &str) -> serde_json::Value {
+    call(
+        server,
+        api::schema::Method::PaneRunCommand(api::schema::PaneRunCommandParams {
+            command: "sleep 30".into(),
+            replace_pane_id: None,
+            workspace_id: None,
+            cwd: None,
+            label: Some(label.into()),
+            focus: true,
+        }),
+    )
+}
+
+fn labels(server: &HeadlessServer) -> Vec<String> {
+    server
+        .app
+        .state
+        .workspaces
+        .iter()
+        .map(|workspace| workspace.custom_name.clone().unwrap_or_default())
+        .collect()
+}
+
+#[tokio::test]
+async fn threads_run_command_closes_untouched_drafts_only() {
+    let (writer, _control_rx, _render_rx) = test_client_writer();
+    let (mut server, _) = completion_guard_server(writer);
+    server.app.state.default_shell = "/bin/sh".into();
+
+    // Opened by mistake: untouched, closed by the next one.
+    run_new(&mut server, "wrong");
+    let typed = run_new(&mut server, "typed");
+    assert_eq!(labels(&server)[2..], ["typed"]);
+    assert_eq!(server.app.state.active, Some(2));
+
+    // A draft with a prompt typed survives the next one.
+    let typed_pane = typed["result"]["pane"]["pane_id"].as_str().unwrap().to_owned();
+    report_draft_prompt(&mut server, &typed_pane, 1);
+    let thread = run_new(&mut server, "thread");
+    assert_eq!(labels(&server)[2..], ["typed", "thread"]);
+
+    // So does a workspace whose draft became a thread.
+    let thread_pane = thread["result"]["pane"]["pane_id"].as_str().unwrap().to_owned();
+    report_resume(&mut server, &thread_pane, 2, "fresh");
+    run_new(&mut server, "last");
+    assert_eq!(labels(&server)[2..], ["typed", "thread", "last"]);
+    let focused = server.app.state.active.unwrap();
+    assert_eq!(labels(&server)[focused], "last");
+}
+
 fn call(server: &mut HeadlessServer, method: api::schema::Method) -> serde_json::Value {
     let (respond_to, response_rx) = std::sync::mpsc::channel();
     server.handle_api_request_with_shutdown_check(api::ApiRequestMessage {

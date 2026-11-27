@@ -1087,12 +1087,20 @@ pub(super) struct Draft {
     pub(super) focused: bool,
 }
 
-/// The draft workspaces of a snapshot (server token `fork.draft`), in
-/// workspace order.
+/// The draft workspaces of a snapshot (server token `fork.draft`) that a
+/// pane typed into (pane token `draft_prompt`), in workspace order. An
+/// untouched draft gets no row: it stays hidden and the next new thread
+/// closes it (workflow-hub D41 amendment 2026-11-27).
 pub(super) fn drafts(snapshot: &ClientShellSnapshot) -> Vec<Draft> {
     snapshot
         .workspaces
         .iter()
+        .filter(|workspace| {
+            snapshot.agents.iter().any(|agent| {
+                agent.workspace_id == workspace.workspace_id
+                    && token(&agent.tokens, crate::app::FORK_DRAFT_PROMPT_TOKEN).is_some()
+            })
+        })
         .filter_map(|workspace| {
             let label = token(&workspace.tokens, crate::app::FORK_DRAFT_TOKEN)?;
             let label = super::fork_threads_feed::sanitize_text(label);
@@ -1738,13 +1746,13 @@ impl ClientShellState {
                     Some(current) if (up || down) && !targets.contains(current) => {
                         let shown = self.fork_threads_shown();
                         let drafts = self.fork_threads_drafts();
+                        // The draft row first: drafts sit last, so a
+                        // shown thread row would otherwise win.
                         lines
                             .iter()
                             .position(|line| {
                                 matches!(line, InboxLine::Draft(index) if drafts
                                     .get(*index)
-                        // The draft row first: drafts sit last, so a
-                        // shown thread row would otherwise win.
                                     .is_some_and(|draft| draft.workspace_id == current.1))
                             })
                             .or_else(|| {

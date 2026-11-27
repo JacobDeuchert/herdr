@@ -689,8 +689,8 @@ touched files (each hook is marked `// fork: FORK.md 0005`):
 
 plus, inside the 0005 files: `ThreadsConfig::{new_key, new_command,
 project_command, new_keybinds}`, `TICKET_PLACEHOLDER` and `DIR_PLACEHOLDER`
-(exported from `src/config.rs`); `DRAFT_TOKEN` (re-exported from
-`src/app/mod.rs` as `FORK_DRAFT_TOKEN`); `InboxLine::Draft`;
+(exported from `src/config.rs`); `DRAFT_TOKEN` and `DRAFT_PROMPT_TOKEN` (re-exported
+from `src/app/mod.rs` as `FORK_DRAFT_TOKEN` / `FORK_DRAFT_PROMPT_TOKEN`); `InboxLine::Draft`;
 `ClientThreads::{new_key, new_command, project_command}`; the reader fetches tickets
 (`ensure_reader(url, tickets)`, `FeedState::tickets*`); `fork_threads_open`
 split into `fork_threads_machine` + `fork_threads_run` (shared with the
@@ -767,6 +767,18 @@ project_command = "cd {dir} && exec t3t"              # default; {dir} = project
   without it the new workspace sat in the workspace list until the first
   prompt and then jumped to the thread panel (workflow-hub D41 amendment
   2026-11-17).
+- Untouched drafts (2026-11-27, workflow-hub D41 amendment 2026-11-27): a
+  draft gets a row only once a pane in it carries the pane token
+  `draft_prompt` (no dot: t3t sets it with `pane.report_metadata` while its
+  prompt editor holds text or its first prompt is in flight, and clears it
+  otherwise; `drafts()` checks the snapshot's agents). An untouched draft
+  stays hidden from the workspace lists but has no row. `pane.run_command`
+  closes every untouched draft workspace (`fork_untouched_drafts`) after
+  the new pane runs and is focused, except the workspace it reuses
+  (`workspace_id`, or the one holding `replace_pane_id`); closing is best
+  effort. Reason: opening the wrong project/ticket and picking again left an
+  empty draft row each time. Gap: an untouched draft you leave by other
+  means stays hidden (no row) until the next new thread closes it.
 - `pane.run_command` runs the command under `/bin/sh -c`, so `new_command`
   is POSIX shell syntax and needs no `sh -c` of its own. A fresh `t3t` is a draft and reports its thread
   only after the first prompt; until then its pane is not a thread pane.

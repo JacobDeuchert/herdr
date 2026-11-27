@@ -14,7 +14,11 @@
 //! - a workspace `pane.run_command` creates carries the token `fork.draft`
 //!   (its label) until a pane in it reports a resume command: a fresh t3t is
 //!   a draft that reports its thread only after the first prompt, and the
-//!   client hides the workspace from the start and shows a draft row for it.
+//!   client hides the workspace from the start and shows a draft row for it
+//!   once a pane in it carries the pane token `draft_prompt` (t3t sets it
+//!   while its prompt editor holds text). A draft without it is untouched:
+//!   the next `pane.run_command` closes it (workflow-hub D41 amendment
+//!   2026-11-27).
 //!
 //! All three keys contain a dot, which `*.report_metadata` rejects, so API callers
 //! can neither forge nor clear them. The history is in-memory only, like all
@@ -30,7 +34,8 @@
 
 use crate::api::schema::{
     EventData, EventEnvelope, EventKind, Method, PaneInfo, PaneRunCommandParams, PaneTarget,
-    Request, ResponseResult, SuccessResponse, WorkspaceCreateParams,
+    Request, ResponseResult, SuccessResponse, WorkspaceCloseParams,
+    WorkspaceCreateParams,
 };
 
 /// Workspace token: resume commands reported in the workspace, one per line.
@@ -40,6 +45,10 @@ pub(crate) const RESUME_TOKEN: &str = "fork.resume";
 /// Workspace token: set (to the workspace label) on a workspace created by
 /// `pane.run_command`, removed once a pane in it reports a resume command.
 pub(crate) const DRAFT_TOKEN: &str = "fork.draft";
+/// Pane token (agent metadata, set over the API by t3t while its prompt
+/// editor holds text): the draft has something worth keeping. No dot, so
+/// `pane.report_metadata` accepts it.
+pub(crate) const DRAFT_PROMPT_TOKEN: &str = "draft_prompt";
 const MAX_SESSIONS: usize = 64;
 const MAX_COMMAND_BYTES: usize = 4096;
 
@@ -140,6 +149,32 @@ impl crate::app::App {
         );
     }
 
+    /// Draft workspaces no pane has typed into (no `draft_prompt`), except
+    /// `keep`: the ones `pane.run_command` closes once the new thread runs.
+    fn fork_untouched_drafts(&self, keep: &[usize]) -> Vec<String> {
+        self.state
+            .workspaces
+            .iter()
+            .enumerate()
+            .filter(|(index, workspace)| {
+                !keep.contains(index)
+                    && workspace.metadata_tokens.values().contains_key(DRAFT_TOKEN)
+                    && !workspace
+                        .tabs
+                        .iter()
+                        .flat_map(|tab| tab.panes.values())
+                        .filter_map(|pane| self.state.terminals.get(&pane.attached_terminal_id))
+                        .any(|terminal| {
+                            terminal
+                                .metadata_tokens
+                                .values()
+                                .contains_key(DRAFT_PROMPT_TOKEN)
+                        })
+            })
+            .map(|(_, workspace)| workspace.id.clone())
+            .collect()
+    }
+
     fn fork_call(&mut self, method: Method) -> Result<ResponseResult, String> {
         let response = self.handle_api_request_after_internal_events_drained(Request {
             id: "fork:pane.run_command".into(),
@@ -193,6 +228,23 @@ impl crate::app::App {
             .cwd
             .clone()
             .filter(|cwd| std::path::Path::new(cwd).is_dir());
+        // An untouched draft is a thread opened by mistake: it goes once the
+        // next one runs. The workspace this call reuses stays.
+        let keep = [
+            params
+                .workspace_id
+                .as_deref()
+                .and_then(|id| self.parse_workspace_id(id)),
+            params
+                .replace_pane_id
+                .as_deref()
+                .and_then(|id| self.parse_pane_id(id))
+                .map(|(index, _)| index),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+        let untouched = self.fork_untouched_drafts(&keep);
         let pane = if let Some(replace) = params.replace_pane_id.clone() {
             let pane = self.fork_split_command(&replace, &argv, None, params.focus)?;
             self.fork_call(Method::PaneClose(PaneTarget { pane_id: replace }))?;
@@ -234,6 +286,13 @@ impl crate::app::App {
             self.fork_call(Method::PaneFocus(PaneTarget {
                 pane_id: pane.pane_id.clone(),
             }))?;
+        }
+        for workspace_id in untouched {
+            // Best effort: the new thread already runs.
+            let _ = self.fork_call(Method::WorkspaceClose(WorkspaceCloseParams {
+                workspace_id,
+                close_group: false,
+            }));
         }
         // Closing the pane it replaced can renumber it; answer with the current info.
         Ok(self
