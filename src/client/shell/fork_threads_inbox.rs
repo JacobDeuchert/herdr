@@ -208,7 +208,7 @@ pub(crate) enum InboxLine {
     Expand { hidden: usize, open: bool },
     /// A draft thread workspace (a fresh t3t that has not reported a thread
     /// yet), by index into the client's draft list. Never produced by
-    /// `inbox_lines`; the client puts these above the inbox.
+    /// `inbox_lines`; the client appends these after the Working rows.
     Draft(usize),
 }
 
@@ -327,6 +327,7 @@ pub(crate) fn inbox_lines(
 
 /// Where the Working section starts in `lines` (`lines.len()` when it is
 /// empty): the lines before it are the inbox, drawn in the scrolling area.
+/// The client's draft rows, appended after the Working rows, belong to it.
 pub(crate) fn working_start(lines: &[InboxLine]) -> usize {
     lines
         .iter()
@@ -336,7 +337,7 @@ pub(crate) fn working_start(lines: &[InboxLine]) -> usize {
                 InboxLine::Row {
                     section: Section::Working,
                     ..
-                }
+                } | InboxLine::Draft(_)
             )
         })
         .unwrap_or(lines.len())

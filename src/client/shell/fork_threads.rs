@@ -699,7 +699,7 @@ fn render_working(
         area.x,
         area.y + 1,
         area.width,
-        &format!(" working {}", lines.len() - split),
+        &format!(" working {}", inbox::displayed_rows(&lines[split..]).len()),
         Style::default()
             .fg(palette.overlay0)
             .add_modifier(Modifier::BOLD),
@@ -1109,7 +1109,10 @@ pub(super) fn drafts(snapshot: &ClientShellSnapshot) -> Vec<Draft> {
         .collect()
 }
 
-/// The panel's lines: the draft rows, then the inbox (`inbox_lines`).
+/// The panel's lines: the inbox (`inbox_lines`), then the draft rows. Drafts
+/// go last so they never sit above a thread row: `focus_agent N` counts
+/// thread rows only, and a draft above them shifted the visible count
+/// (workflow-hub D41 amendment 2026-11-25).
 pub(super) fn panel_lines(
     rows: &[ThreadRow],
     now: i64,
@@ -1117,8 +1120,8 @@ pub(super) fn panel_lines(
     shown: Option<&str>,
     drafts: &[Draft],
 ) -> Vec<InboxLine> {
-    let mut lines = (0..drafts.len()).map(InboxLine::Draft).collect::<Vec<_>>();
-    lines.extend(inbox::inbox_lines(rows, now, shelves, shown));
+    let mut lines = inbox::inbox_lines(rows, now, shelves, shown);
+    lines.extend((0..drafts.len()).map(InboxLine::Draft));
     lines
 }
 
@@ -1737,14 +1740,19 @@ impl ClientShellState {
                         let drafts = self.fork_threads_drafts();
                         lines
                             .iter()
-                            .position(|line| match line {
-                                InboxLine::Row { index, .. } => {
-                                    Some(view.rows[*index].id.as_str()) == shown.as_deref()
-                                }
-                                InboxLine::Draft(index) => drafts
+                            .position(|line| {
+                                matches!(line, InboxLine::Draft(index) if drafts
                                     .get(*index)
-                                    .is_some_and(|draft| draft.workspace_id == current.1),
-                                _ => false,
+                        // The draft row first: drafts sit last, so a
+                        // shown thread row would otherwise win.
+                                    .is_some_and(|draft| draft.workspace_id == current.1))
+                            })
+                            .or_else(|| {
+                                lines.iter().position(|line| {
+                                    matches!(line, InboxLine::Row { index, .. }
+                                        if Some(view.rows[*index].id.as_str())
+                                            == shown.as_deref())
+                                })
                             })
                             .unwrap_or(if up { count - 1 } else { 0 })
                     }

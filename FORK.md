@@ -557,7 +557,7 @@ command = "t3t -r {thread}"      # pane command; {thread} = thread id
   (boot order) and never reports again.
 - Drafts (2026-11-17, see the addendum): `workspace_entries` also drops a
   workspace with the token `fork.draft`, and the panel lists it as a draft
-  row above the inbox.
+  row below the thread rows (2026-11-25).
 - Hiding: `workspace_entries` drops a workspace whose history names a thread
   that is listed (any machine, by content). When none of its threads is
   listed any more it is a normal workspace again. Nothing closes.
@@ -754,12 +754,16 @@ project_command = "cd {dir} && exec t3t"              # default; {dir} = project
   label; the server removes it when a pane in the workspace reports a
   resume command. The client hides such a workspace from the workspace
   lists at once (any machine, by content, while `[ui.threads]` is on) and
-  draws the thread machine's drafts as one-line rows above the inbox:
-  `◌ label … draft`, highlighted when it is the focused workspace of the
+  draws the thread machine's drafts as one-line rows after the Working
+  rows, in the bottom block (`panel_lines` appends them, `working_start`
+  splits at the first Working row or draft, the `working N` header counts
+  thread rows only): `◌ label … draft`, highlighted when it is the focused workspace of the
   shown thread machine. Click or navigate-mode Enter shows the workspace
   (`workspace.focus` via `focus_or_activate`); navigate mode started on a
   draft workspace lands on its row. Drafts are not in the
-  `next_agent`/`focus_agent` cycle and not in collapsed sidebars. Reason:
+  `next_agent`/`focus_agent` cycle and not in collapsed sidebars; they sit
+  last so `alt+N` matches the Nth row on screen (they were above the inbox
+  until 2026-11-25 and shifted it, D41 amendment 2026-11-25). Reason:
   without it the new workspace sat in the workspace list until the first
   prompt and then jumped to the thread panel (workflow-hub D41 amendment
   2026-11-17).

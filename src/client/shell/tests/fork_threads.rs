@@ -911,8 +911,8 @@ fn threads_draft_workspaces_hide_and_show_as_draft_rows() {
     let draft = line_of(&rows, "t13");
     assert!(rows[draft].contains("draft"), "{rows:#?}");
     assert!(
-        draft < line_of(&rows, "thread t2"),
-        "drafts sit above the inbox"
+        draft > line_of(&rows, "thread t2"),
+        "drafts sit below the thread rows"
     );
     assert!(state
         .hits
@@ -957,7 +957,16 @@ fn threads_draft_row_click_and_enter_show_its_workspace() {
     state.mode = ClientShellMode::Navigate;
     state.navigate_workspace_id = state.navigation_target(&ClientEndpointId::Local, "ws_4");
     state.handle_input_bytes(b"\x1b[B");
-    assert_eq!(fork_threads::view().cursor, Some(0));
+    assert!(fork_threads::view().cursor.is_some());
+    let outcome = state.handle_input_bytes(b"\r");
+    assert!(
+        outcome.actions.iter().any(|action| matches!(action,
+            ClientShellAction::Endpoint { request, .. }
+                if matches!(&request.method, crate::api::schema::Method::WorkspaceFocus(target)
+                    if target.workspace_id == "ws_4"))),
+        "the cursor landed on the draft row: {:?}",
+        outcome.actions
+    );
 }
 
 #[test]
