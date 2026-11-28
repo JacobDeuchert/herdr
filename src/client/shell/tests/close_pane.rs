@@ -112,7 +112,7 @@ fn settle_close_requires_ack_and_an_unchanged_thread() {
             state.handle_input_bytes(b"s")
         };
         assert_no_close(&start);
-        state.settling.as_mut().unwrap().2.wait().unwrap();
+        state.settling.as_mut().unwrap().child.wait().unwrap();
         if changed {
             projected.agents.clear();
             state.set_snapshot(Box::new(projected));

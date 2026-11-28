@@ -849,6 +849,26 @@ close**, and **Esc: cancel**, including with `confirm_close` off. A failed
 helper, timeout or changed target leaves the pane open. The thread list
 continues to refresh from the read-only feed.
 
+**`s` on a thread row** (navigate mode, cursor on a thread row; added
+2026-11-28) settles that thread through the same helper and closes the
+workspace whose pane shows it (a T3 agent on the thread machine, no
+`--server` override):
+
+- no such pane: settle only;
+- the workspace has that one pane: the thread machine is shown if it is not,
+  the helper runs, and `workspace.close` follows on exit zero;
+- more panes: the workspace is focused and a dialog asks **Enter: settle &
+  close all** / **Esc: cancel**; Enter (or a click) runs the helper, then
+  closes the workspace.
+
+The close is dropped with a notice when the helper fails or times out, the
+machine is no longer the shown one, or the workspace's pane set changed since
+the key (or the dialog) was pressed. Hooks: `fork_threads_navigate_key`
+(the `s` arm before Enter), `ClientConfirmCloseOverlay::settle_workspace`,
+`accept_close_confirmation` delegating to `accept_settle_close` when it is
+set, and the one-button variant of `render_confirm_close_overlay`. State is
+`fork_settle::Settling { thread, close: SettleClose, child, deadline }`.
+
 ---
 
 ## 0006 Enter in copy mode opens the link under the cursor

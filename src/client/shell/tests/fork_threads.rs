@@ -875,7 +875,10 @@ fn threads_mapped_workspaces_hide_until_their_threads_leave_the_list() {
 fn draft_snapshot() -> ClientShellSnapshot {
     let mut projected = untouched_draft_snapshot();
     let mut t3t = agent("pane_4", "ws_4", None, true);
-    t3t.tokens = vec![(crate::app::FORK_DRAFT_PROMPT_TOKEN.to_owned(), "1".to_owned())];
+    t3t.tokens = vec![(
+        crate::app::FORK_DRAFT_PROMPT_TOKEN.to_owned(),
+        "1".to_owned(),
+    )];
     projected.agents.push(t3t);
     projected
 }
@@ -943,9 +946,7 @@ fn threads_untouched_draft_stays_hidden_without_a_row() {
     let mut state = ClientShellState::new(threads_config(""));
     state.config.palette = Palette::terminal();
     let mut projected = untouched_draft_snapshot();
-    projected
-        .agents
-        .push(agent("pane_4", "ws_4", None, true));
+    projected.agents.push(agent("pane_4", "ws_4", None, true));
     state.set_snapshot(Box::new(projected));
     state.set_pane_surface(surface());
     let rows = frame_rows(&state.compose(100, 30).unwrap());
@@ -1277,4 +1278,128 @@ fn threads_agent_bindings_keep_their_upstream_meaning_without_threads() {
     state.compose(100, 30).unwrap();
     let outcome = press(&mut state, 'j');
     assert_eq!(focused_pane(&outcome).as_deref(), Some("pane_9"));
+}
+
+/// mapped_state with ws_2 holding `panes` (pane_2 shows t4) and a settle
+/// helper `helper thread =`: `test t4 =` succeeds only for t4.
+fn settle_state(helper: &str, panes: &[&str]) -> ClientShellState {
+    let mut projected = mapped_snapshot();
+    let base = projected.panes[0].clone();
+    for pane_id in panes {
+        let mut pane = base.clone();
+        pane.pane_id = (*pane_id).into();
+        pane.workspace_id = "ws_2".into();
+        pane.tab_id = "tab_ws_2".into();
+        pane.focused = false;
+        projected.panes.push(pane);
+    }
+    fork_threads::set_view_for_test(sample_threads(), false);
+    let mut state = ClientShellState::new(threads_config(""));
+    state.config.threads.settle_command = vec![helper.into(), "t4".into(), "=".into()];
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(surface());
+    state.compose(100, 30).unwrap();
+    state.mode = ClientShellMode::Navigate;
+    state.navigate_workspace_id = state.navigation_target(&ClientEndpointId::Local, "ws_3");
+    state
+}
+
+/// Moves the cursor onto display line `line` (t2, t4, t3, t1) and presses s.
+fn settle_line(state: &mut ClientShellState, line: usize) -> ClientShellInput {
+    for _ in 0..=line {
+        state.handle_input_bytes(b"\x1b[B");
+    }
+    assert_eq!(fork_threads::view().cursor, Some(line));
+    state.handle_input_bytes(b"s")
+}
+
+fn finish_settle(state: &mut ClientShellState) -> ClientShellInput {
+    state
+        .settling
+        .as_mut()
+        .expect("settling")
+        .child
+        .wait()
+        .unwrap();
+    let mut outcome = ClientShellInput::default();
+    state.poll_settle_close(&mut outcome);
+    assert!(state.settling.is_none());
+    outcome
+}
+
+fn closed_workspace(outcome: &ClientShellInput) -> Option<String> {
+    outcome.actions.iter().find_map(|action| match action {
+        ClientShellAction::Endpoint { request, .. } => match &request.method {
+            crate::api::schema::Method::WorkspaceClose(params) => Some(params.workspace_id.clone()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn threads_settle_key_closes_a_single_pane_workspace_after_the_helper() {
+    for (helper, closes) in [("test", true), ("false", false)] {
+        let mut state = settle_state(helper, &["pane_2"]);
+        let outcome = settle_line(&mut state, 1);
+        assert!(closed_workspace(&outcome).is_none());
+        assert!(state.overlay.is_none());
+        assert_ne!(state.mode, ClientShellMode::Navigate);
+        assert_eq!(fork_threads::view().cursor, None);
+        let done = finish_settle(&mut state);
+        assert_eq!(closed_workspace(&done).is_some(), closes);
+        if closes {
+            assert_eq!(closed_workspace(&done).as_deref(), Some("ws_2"));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn threads_settle_key_without_a_pane_only_settles() {
+    // t3 has no pane; the helper only succeeds for t4, so use `true`.
+    let mut state = settle_state("true", &["pane_2"]);
+    let outcome = settle_line(&mut state, 2);
+    assert!(outcome.actions.is_empty());
+    assert!(state.settling.is_some());
+    let done = finish_settle(&mut state);
+    assert!(done.actions.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn threads_settle_key_asks_before_closing_a_workspace_with_more_panes() {
+    for (confirm, changed) in [(b"\r", false), (b"\x1b", false), (b"\r", true)] {
+        let mut state = settle_state("test", &["pane_2", "pane_3"]);
+        let outcome = settle_line(&mut state, 1);
+        // The workspace is shown and nothing runs before the answer.
+        assert!(outcome.actions.iter().any(|action| matches!(
+            action,
+            ClientShellAction::Endpoint { request, .. }
+                if matches!(&request.method, crate::api::schema::Method::WorkspaceFocus(t) if t.workspace_id == "ws_2")
+        )));
+        assert!(state.settling.is_none());
+        let text = frame_rows(&state.compose(100, 30).unwrap()).join("\n");
+        assert!(
+            text.contains("Settle thread and close workspace?"),
+            "{text}"
+        );
+        assert!(text.contains("settle & close all") && text.contains("2 panes"));
+        if changed {
+            let mut projected = state.snapshot.as_deref().unwrap().clone();
+            projected.panes.retain(|pane| pane.pane_id != "pane_3");
+            state.set_snapshot(Box::new(projected));
+        }
+        let answer = state.handle_input_bytes(confirm);
+        assert!(closed_workspace(&answer).is_none());
+        if confirm == b"\x1b" || changed {
+            assert!(state.settling.is_none());
+            continue;
+        }
+        assert_eq!(
+            closed_workspace(&finish_settle(&mut state)).as_deref(),
+            Some("ws_2")
+        );
+    }
 }

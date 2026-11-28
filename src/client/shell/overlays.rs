@@ -1282,7 +1282,11 @@ fn render_confirm_close_overlay(
         &format!(" {}", c.detail),
         Style::default().fg(p.text).bg(p.panel_bg),
     );
-    let widths: &[u16] = if c.thread.is_some() {
+    // fork: FORK.md 0005 — a thread row's settle dialog has one action.
+    let settle_all = c.settle_workspace.is_some();
+    let widths: &[u16] = if settle_all {
+        &[22, 12]
+    } else if c.thread.is_some() {
         &[14, 12, 20]
     } else {
         &[13, 12]
@@ -1290,7 +1294,7 @@ fn render_confirm_close_overlay(
     let rs = row(i, widths, 2, 3);
     let (ok, cancel) = (&rs[0], &rs[1]);
     let settle = rs.get(2).copied().unwrap_or_default();
-    if c.thread.is_some() {
+    if c.thread.is_some() && !settle_all {
         button(
             b,
             settle,
@@ -1301,7 +1305,9 @@ fn render_confirm_close_overlay(
     button(
         b,
         *ok,
-        if c.thread.is_some() {
+        if settle_all {
+            "↵ settle & close all"
+        } else if c.thread.is_some() {
             "↵ close only"
         } else {
             " ↵ confirm "

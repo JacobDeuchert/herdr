@@ -581,6 +581,9 @@ pub(super) struct ClientTabCloseConfirmation {
 #[derive(Debug)]
 pub(super) struct ClientConfirmCloseOverlay {
     pub(super) thread: Option<String>,
+    /// fork: FORK.md 0005 — set when `s` on a thread row found a workspace
+    /// with more panes: Enter settles the thread and closes all of them.
+    pub(super) settle_workspace: Option<super::fork_settle::SettleWorkspace>,
     pub(super) workspace_id: String,
     pub(super) close_group: bool,
     pub(super) tab_target: Option<ClientTabCloseConfirmation>,
@@ -868,12 +871,7 @@ pub(super) struct ClientCopyModeState {
 }
 
 pub(crate) struct ClientShellState {
-    pub(super) settling: Option<(
-        ClientTabCloseConfirmation,
-        String,
-        std::process::Child,
-        std::time::Instant,
-    )>,
+    pub(super) settling: Option<super::fork_settle::Settling>,
     pub(super) machine_diagnostics: super::machine_diagnostics::MachineDiagnostics,
     pub(super) config: ClientShellConfig,
     pub(super) snapshot: Option<Box<ClientShellSnapshot>>,

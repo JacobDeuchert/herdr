@@ -1056,6 +1056,7 @@ impl ClientShellState {
                     .any(|t| t.workspace_id == pane.workspace_id && t.tab_id != pane.tab_id);
             self.overlay = Some(ClientShellOverlay::ConfirmClose(
                 ClientConfirmCloseOverlay {
+                    settle_workspace: None,
                     workspace_id: pane.workspace_id.clone(),
                     close_group: false,
                     tab_target: Some(ClientTabCloseConfirmation {
@@ -1132,6 +1133,12 @@ impl ClientShellState {
     }
 
     pub(super) fn accept_close_confirmation(&mut self, outcome: &mut ClientShellInput) {
+        // fork: FORK.md 0005 — `s` on a thread row: confirming settles first.
+        if matches!(&self.overlay, Some(ClientShellOverlay::ConfirmClose(c)) if c.settle_workspace.is_some())
+        {
+            self.accept_settle_close(outcome);
+            return;
+        }
         let Some(ClientShellOverlay::ConfirmClose(confirm)) = self.overlay.take() else {
             return;
         };
@@ -1259,6 +1266,7 @@ impl ClientShellState {
         };
         self.overlay = Some(ClientShellOverlay::ConfirmClose(
             ClientConfirmCloseOverlay {
+                settle_workspace: None,
                 thread: None,
                 workspace_id,
                 close_group: closes_group,

@@ -1065,6 +1065,26 @@ fn agent_resume(agent: &crate::protocol::ClientShellAgent) -> Option<&str> {
     token(&agent.tokens, crate::app::FORK_RESUME_TOKEN)
 }
 
+/// The thread a live T3 agent shows, when the settle helper can settle it:
+/// the helper targets its configured server, so a pane started with a
+/// `--server` override has none.
+pub(super) fn settle_thread_of(
+    agent: &crate::protocol::ClientShellAgent,
+    template: &CommandTemplate,
+) -> Option<String> {
+    if agent.agent.as_deref() != Some("t3code") {
+        return None;
+    }
+    let line = agent_resume(agent)?;
+    if line
+        .split_whitespace()
+        .any(|arg| arg == "--server" || arg.starts_with("--server="))
+    {
+        return None;
+    }
+    template.thread_in(line)
+}
+
 /// The thread on the focused pane of `snapshot`, if it shows one.
 fn shown_thread(snapshot: &ClientShellSnapshot, template: &CommandTemplate) -> Option<String> {
     let pane_id = snapshot.focused_pane_id.as_deref()?;
@@ -1465,16 +1485,8 @@ impl ClientShellState {
             .as_deref()?
             .agents
             .iter()
-            .find(|a| a.pane_id == pane_id && a.agent.as_deref() == Some("t3code"))?;
-        let line = agent_resume(agent)?;
-        // The helper targets its configured server. Don't send an override thread to it.
-        if line
-            .split_whitespace()
-            .any(|arg| arg == "--server" || arg.starts_with("--server="))
-        {
-            return None;
-        }
-        threads.template.thread_in(line)
+            .find(|a| a.pane_id == pane_id)?;
+        settle_thread_of(agent, &threads.template)
     }
 
     /// The thread on screen (focused pane of the thread machine), if any.
@@ -1663,8 +1675,9 @@ impl ClientShellState {
     /// Navigate-mode hook. The panel's lines join the workspace cycle after
     /// the last workspace, as the panel sits below the workspace list: the
     /// workspace up/down keys move into and through them; Enter opens a
-    /// thread, opens or closes a shelf, or shows more settled rows. Returns
-    /// true when it handled `key`.
+    /// thread, opens or closes a shelf, or shows more settled rows; `s` on a
+    /// thread row settles it and closes its workspace (`fork_settle`).
+    /// Returns true when it handled `key`.
     pub(super) fn fork_threads_navigate_key(
         &mut self,
         key: &crate::input::TerminalKey,
@@ -1689,6 +1702,7 @@ impl ClientShellState {
         let down = navigate.workspace_down.matches_direct_key(key);
         let (code, modifiers) = crate::config::normalize_key_combo((key.code, key.modifiers));
         let enter = code == KeyCode::Enter && modifiers.is_empty();
+        let settle = code == KeyCode::Char('s') && modifiers.is_empty();
         let set = |cursor: usize| {
             update_view(|view| {
                 view.cursor = Some(cursor);
@@ -1702,6 +1716,16 @@ impl ClientShellState {
                 clear();
                 self.navigate_workspace_id = None;
                 self.move_navigate_workspace(if up { -1 } else { 1 });
+            }
+            Some(cursor) if settle && matches!(lines[cursor], InboxLine::Row { .. }) => {
+                let InboxLine::Row { index, .. } = lines[cursor] else {
+                    return false;
+                };
+                let thread_id = view.rows[index].id.clone();
+                clear();
+                self.navigate_workspace_id = None;
+                self.mode = self.copy_or_terminal_mode();
+                self.fork_threads_settle_row(&thread_id, outcome);
             }
             Some(cursor) if enter => {
                 let target = match lines[cursor] {
