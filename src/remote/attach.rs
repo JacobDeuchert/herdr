@@ -939,6 +939,11 @@ impl RemoteSsh {
         if self.cancelled.load(Ordering::Acquire) {
             return Err(super::process::cancelled());
         }
+        // fork: FORK.md 0007
+        if pinned.is_stale() {
+            pinned.remove_stale()?;
+            return Ok(true);
+        }
         if !pinned.is_current()? {
             return Ok(true);
         }

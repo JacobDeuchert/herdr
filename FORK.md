@@ -922,6 +922,52 @@ verification:
 cargo test --locked --bin herdr copy_mode_link
 ```
 
+## 0007 remove a stale shared SSH control socket instead of stopping it
+
+status: active
+
+upstream base: `ee5bfb50`
+
+local files: none
+
+touched upstream files (each hook is marked `// fork: FORK.md 0007`):
+
+| file | anchor | hook |
+| --- | --- | --- |
+| `src/platform/unix_common.rs` | `impl PinnedSshControlSocket`, before `is_current` | `is_stale()` (connect to the pinned alias, `ConnectionRefused`) and `remove_stale()` (unlink the original while `is_current`) |
+| `src/platform/unix_common.rs` | `mod shared_ssh_tests` | test `stale_pinned_ssh_socket_is_detected_and_removed` |
+| `src/remote/attach.rs` | `prepare_shared_transport` (unix), after the mux-only probe and its cancel check | `if pinned.is_stale() { pinned.remove_stale()?; return Ok(true); }` |
+
+reason: after a host reboot (or a killed `ControlPersist` master) the socket
+in `/tmp/hssh-<uid>/` stays behind with no listener. Upstream treats it as a
+live master to retire: the mux probe fails, the fresh probe succeeds, then
+`ssh -O stop` gets "Connection refused" and the attempt ends with "could not
+retire stale managed SSH transport". Nothing unlinks the socket, so every
+supervisor retry fails the same way, silently and with backoff up to 120 s,
+until something running plain `ssh` with `ControlMaster=auto` (`herdr machine
+reconnect`, `herdr machine status`) replaces it. Seen 2026-12-01 on the host:
+devvm stayed detached after login until a manual reconnect.
+
+behaviour: a pinned socket that refuses connections is unlinked (only while
+the path still names the pinned inode) and `prepare_shared_transport` returns
+`Ok(true)`. The next ssh call creates a new master. A live socket is not
+affected: connect succeeds, the existing probe/stop path runs as before.
+
+conflict risk: low. Two methods and one `if` in upstream functions.
+
+remove when: upstream unlinks or skips a refused control socket in
+`prepare_shared_transport`. Report upstream.
+
+verification:
+
+```sh
+cargo test --locked --bin herdr shared_ssh_tests
+```
+
+Manual: with the client stopped, replace `/tmp/hssh-<uid>/<name>` with a
+dead socket (`python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' <path>`),
+start herdr: the saved machine attaches on the first attempt.
+
 ## Not patched, deliberately
 
 Things the tmux config used to do that this fork does *not* try to restore:

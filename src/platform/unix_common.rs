@@ -821,6 +821,30 @@ impl PinnedSshControlSocket {
         Ok(pinned)
     }
 
+    // fork: FORK.md 0007
+    /// True when nothing listens on the pinned socket: its master exited
+    /// (reboot, kill) without unlinking it. `ssh -O stop` cannot reach such a
+    /// socket, and `-S` with `ControlMaster=no` never unlinks it.
+    pub(crate) fn is_stale(&self) -> bool {
+        matches!(
+            std::os::unix::net::UnixStream::connect(&self.alias),
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused
+        )
+    }
+
+    // fork: FORK.md 0007
+    /// Unlinks the original path while it still names the pinned inode. A
+    /// replacement bound in between keeps its socket.
+    pub(crate) fn remove_stale(&self) -> std::io::Result<()> {
+        if !self.is_current()? {
+            return Ok(());
+        }
+        match std::fs::remove_file(&self.original) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
+
     pub(crate) fn is_current(&self) -> std::io::Result<bool> {
         use std::os::unix::fs::MetadataExt;
         match std::fs::symlink_metadata(&self.original) {
@@ -869,6 +893,27 @@ mod shared_ssh_tests {
         let _client = UnixStream::connect(&path).unwrap();
         replacement.accept().unwrap();
         drop((old, replacement));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    // fork: FORK.md 0007
+    #[test]
+    fn stale_pinned_ssh_socket_is_detected_and_removed() {
+        use std::os::unix::net::UnixListener;
+
+        let directory = create_remote_ssh_config_dir("ctl").unwrap();
+        let path = directory.join("ctl");
+        let live = UnixListener::bind(&path).unwrap();
+        let pinned = PinnedSshControlSocket::new(&path).unwrap();
+        assert!(!pinned.is_stale());
+        drop(pinned);
+        // A dropped listener leaves its socket file behind, like a dead master.
+        drop(live);
+        let pinned = PinnedSshControlSocket::new(&path).unwrap();
+        assert!(pinned.is_stale());
+        pinned.remove_stale().unwrap();
+        assert!(!path.exists());
+        drop(pinned);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
