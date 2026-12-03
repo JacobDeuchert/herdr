@@ -335,6 +335,38 @@ fn projects_enter_creates_a_workspace_in_the_root() {
         Some("/home/dev/src/github/nixos-work")
     );
     assert_eq!((params.replace_pane_id, params.workspace_id), (None, None));
+    assert!(!params.no_draft);
+}
+
+#[test]
+fn projects_shift_enter_opens_the_editor_in_a_non_draft_workspace() {
+    let mut state = local_state();
+    open_picker(&mut state);
+    type_text(&mut state, "nixos");
+    let rows = frame_rows(&state.compose(100, 30).unwrap());
+    assert!(
+        rows.iter().any(|row| row.contains("shift+↵ editor")),
+        "{rows:#?}"
+    );
+    let params = run_command(&press(&mut state, KeyCode::Enter, KeyModifiers::SHIFT));
+    assert!(!fork_tickets::picker_open());
+    assert_eq!(
+        params.command,
+        "cd '/home/dev/src/github/nixos-work' && exec nvim"
+    );
+    assert_eq!(params.label.as_deref(), Some("nixos-work"));
+    assert_eq!(
+        params.cwd.as_deref(),
+        Some("/home/dev/src/github/nixos-work")
+    );
+    assert!(params.no_draft);
+
+    // Tickets have no editor: shift+enter on one does nothing.
+    let mut state = local_state();
+    open_picker(&mut state);
+    let outcome = press(&mut state, KeyCode::Enter, KeyModifiers::SHIFT);
+    assert!(outcome.actions.is_empty());
+    assert!(fork_tickets::picker_open());
 }
 
 #[test]

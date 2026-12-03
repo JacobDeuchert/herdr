@@ -274,7 +274,9 @@ impl crate::app::App {
             else {
                 return Err("workspace.create answered unexpectedly".into());
             };
-            self.fork_mark_draft(&root_pane.workspace_id, params.label.as_deref());
+            if !params.no_draft {
+                self.fork_mark_draft(&root_pane.workspace_id, params.label.as_deref());
+            }
             // workspace.create always starts a shell; the command pane takes its place.
             let pane = self.fork_split_command(&root_pane.pane_id, &argv, cwd, params.focus)?;
             self.fork_call(Method::PaneClose(PaneTarget {

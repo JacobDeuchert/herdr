@@ -31,6 +31,8 @@ pub(crate) struct ClientThreads {
     pub(super) new_command: String,
     /// `project_command`, with `{dir}` still in it.
     pub(super) project_command: String,
+    /// `project_editor_command`, with `{dir}` still in it.
+    pub(super) project_editor_command: String,
 }
 
 impl ClientThreads {
@@ -50,6 +52,7 @@ impl ClientThreads {
                 template: CommandTemplate::parse(&config.command).unwrap_or_default(),
                 new_command: config.new_command.trim().to_owned(),
                 project_command: config.project_command.trim().to_owned(),
+                project_editor_command: config.project_editor_command.trim().to_owned(),
                 new_key,
             }
         } else {
@@ -1284,6 +1287,8 @@ pub(super) enum OpenTarget {
     NewForTicket(String),
     /// By project id.
     NewForProject(String),
+    /// By project id: the editor (`project_editor_command`), no thread.
+    EditProject(String),
 }
 
 /// An open waiting for its machine to become the shown one.
@@ -1427,6 +1432,9 @@ impl ClientShellState {
             cwd: None,
             label: None,
             focus: true,
+            // An editor is no thread: its workspace must not become a draft
+            // (hidden, then closed by the next new thread).
+            no_draft: matches!(target, OpenTarget::EditProject(_)),
         };
         match plan {
             OpenPlan::FocusPane(_) => return,
@@ -1467,7 +1475,8 @@ impl ClientShellState {
         match ready.map(|open| open.target) {
             Some(OpenTarget::Thread(thread_id)) => self.fork_threads_open(&thread_id, outcome),
             Some(OpenTarget::NewForTicket(label)) => self.fork_tickets_open(&label, outcome),
-            Some(OpenTarget::NewForProject(id)) => self.fork_projects_open(&id, outcome),
+            Some(OpenTarget::NewForProject(id)) => self.fork_projects_open(&id, false, outcome),
+            Some(OpenTarget::EditProject(id)) => self.fork_projects_open(&id, true, outcome),
             None => {}
         }
     }

@@ -9,7 +9,9 @@
 //! Below the tickets, a `projects` group lists the t3 projects that are not
 //! ticket dirs (`GET <url>/api/projects`); Enter on one starts a ticket-less
 //! thread in a new workspace in the project root, running `project_command`
-//! with `{dir}` replaced by the single-quoted root.
+//! with `{dir}` replaced by the single-quoted root. Shift+Enter on one runs
+//! `project_editor_command` (nvim) the same way, in a workspace that is no
+//! thread draft.
 //!
 //! A new thread opens like a thread row does (`fork_threads_run`): in the
 //! ticket's workspace on the thread machine, replacing its thread pane in
@@ -521,21 +523,27 @@ impl ClientShellState {
             KeyCode::Char('n') if ctrl => {
                 picker.selected = (picker.selected + 1).min(filtered.len().saturating_sub(1))
             }
-            KeyCode::Enter => {
+            KeyCode::Enter if plain || modifiers == KeyModifiers::SHIFT => {
+                let editor = !plain;
                 let item = filtered
                     .get(picker.selected.min(filtered.len().saturating_sub(1)))
                     .copied();
-                if let Some(item) = item {
-                    *guard = None;
-                    drop(guard);
-                    match item {
-                        PickerItem::Ticket(index) => {
-                            self.fork_tickets_open(&list.tickets[index].label, outcome)
-                        }
-                        PickerItem::Project(index) => {
-                            self.fork_projects_open(&list.projects[index].id, outcome)
+                match item {
+                    // Shift+Enter opens the editor; tickets have none.
+                    Some(PickerItem::Ticket(_)) if editor => {}
+                    Some(item) => {
+                        *guard = None;
+                        drop(guard);
+                        match item {
+                            PickerItem::Ticket(index) => {
+                                self.fork_tickets_open(&list.tickets[index].label, outcome)
+                            }
+                            PickerItem::Project(index) => {
+                                self.fork_projects_open(&list.projects[index].id, editor, outcome)
+                            }
                         }
                     }
+                    None => {}
                 }
             }
             _ => {
@@ -590,8 +598,14 @@ impl ClientShellState {
     }
 
     /// Starts a ticket-less thread in the project with id `project_id`, in a
-    /// new workspace on the thread machine.
-    pub(super) fn fork_projects_open(&mut self, project_id: &str, outcome: &mut ClientShellInput) {
+    /// new workspace on the thread machine; with `editor`, the editor
+    /// (`project_editor_command`) instead of a thread.
+    pub(super) fn fork_projects_open(
+        &mut self,
+        project_id: &str,
+        editor: bool,
+        outcome: &mut ClientShellInput,
+    ) {
         let list = current_list();
         let Some(project) = list
             .projects
@@ -603,12 +617,24 @@ impl ClientShellState {
         let Some(endpoint_id) = self.fork_threads_machine(outcome) else {
             return;
         };
-        let command = project_command(&self.config.threads.project_command, &project.root);
+        let threads = &self.config.threads;
+        let (template, target) = if editor {
+            (
+                &threads.project_editor_command,
+                OpenTarget::EditProject(project.id.clone()),
+            )
+        } else {
+            (
+                &threads.project_command,
+                OpenTarget::NewForProject(project.id.clone()),
+            )
+        };
+        let command = project_command(template, &project.root);
         self.fork_threads_run(
             endpoint_id,
             Some(plan_project_open(project)),
             command,
-            OpenTarget::NewForProject(project.id.clone()),
+            target,
             outcome,
         );
     }
@@ -624,7 +650,10 @@ impl ClientShellState {
             PickerItem::Ticket(index) => self.fork_tickets_action(&list.tickets[*index]),
             PickerItem::Project(index) => {
                 let project = &list.projects[*index];
-                format!("new workspace {} in {}", project.title, project.root)
+                format!(
+                    "new workspace {} in {} · shift+↵ editor",
+                    project.title, project.root
+                )
             }
         });
         Some(PickerView {

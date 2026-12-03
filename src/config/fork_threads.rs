@@ -27,6 +27,8 @@ const DEFAULT_COMMAND: &str = "t3t -r {thread}";
 const DEFAULT_NEW_COMMAND: &str = r#"d="$(tk dir {ticket})" && cd "$d" && exec t3t"#;
 /// Typed into the new pane's shell for a ticket-less thread in a project.
 const DEFAULT_PROJECT_COMMAND: &str = "cd {dir} && exec t3t";
+/// Typed into the new pane's shell for shift+enter on a project.
+const DEFAULT_PROJECT_EDITOR_COMMAND: &str = "cd {dir} && exec nvim";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
@@ -54,6 +56,9 @@ pub struct ThreadsConfig {
     /// runs; `{dir}` is replaced by the single-quoted project root. Typed
     /// into the pane's shell.
     pub project_command: String,
+    /// Command shift+enter on a project runs instead (an editor, not a
+    /// thread); `{dir}` as in `project_command`. Its workspace is no draft.
+    pub project_editor_command: String,
 }
 
 impl Default for ThreadsConfig {
@@ -66,6 +71,7 @@ impl Default for ThreadsConfig {
             new_key: String::new(),
             new_command: DEFAULT_NEW_COMMAND.into(),
             project_command: DEFAULT_PROJECT_COMMAND.into(),
+            project_editor_command: DEFAULT_PROJECT_EDITOR_COMMAND.into(),
         }
     }
 }
@@ -113,12 +119,16 @@ impl ThreadsConfig {
                 "ui.threads.new_command must be one non-empty line; ticket picker disabled".into(),
             );
         }
-        let project = self.project_command.trim();
-        if project.is_empty() || project.chars().any(char::is_control) {
-            return Err(
-                "ui.threads.project_command must be one non-empty line; ticket picker disabled"
-                    .into(),
-            );
+        for (name, project) in [
+            ("project_command", &self.project_command),
+            ("project_editor_command", &self.project_editor_command),
+        ] {
+            let project = project.trim();
+            if project.is_empty() || project.chars().any(char::is_control) {
+                return Err(format!(
+                    "ui.threads.{name} must be one non-empty line; ticket picker disabled"
+                ));
+            }
         }
         super::ActionKeybinds::from_labels(&[key.to_string()])
             .map(Some)
@@ -142,6 +152,7 @@ mod tests {
             r#"d="$(tk dir {ticket})" && cd "$d" && exec t3t"#
         );
         assert_eq!(config.project_command, "cd {dir} && exec t3t");
+        assert_eq!(config.project_editor_command, "cd {dir} && exec nvim");
         assert!(config.new_keybinds().unwrap().is_none());
     }
 
@@ -163,6 +174,13 @@ mod tests {
             ..ThreadsConfig::default()
         };
         assert!(no_command.new_keybinds().is_err());
+        let no_editor = ThreadsConfig {
+            url: "http://h:1".into(),
+            new_key: "prefix+t".into(),
+            project_editor_command: "".into(),
+            ..ThreadsConfig::default()
+        };
+        assert!(no_editor.new_keybinds().is_err());
         let threads_off = ThreadsConfig {
             new_key: "prefix+t".into(),
             ..ThreadsConfig::default()

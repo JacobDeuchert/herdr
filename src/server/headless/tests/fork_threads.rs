@@ -40,6 +40,10 @@ fn report_draft_prompt(server: &mut HeadlessServer, pane_id: &str, seq: u64) {
 }
 
 fn run_new(server: &mut HeadlessServer, label: &str) -> serde_json::Value {
+    run_with(server, label, false)
+}
+
+fn run_with(server: &mut HeadlessServer, label: &str, no_draft: bool) -> serde_json::Value {
     call(
         server,
         api::schema::Method::PaneRunCommand(api::schema::PaneRunCommandParams {
@@ -49,6 +53,7 @@ fn run_new(server: &mut HeadlessServer, label: &str) -> serde_json::Value {
             cwd: None,
             label: Some(label.into()),
             focus: true,
+            no_draft,
         }),
     )
 }
@@ -88,6 +93,23 @@ async fn threads_run_command_closes_untouched_drafts_only() {
     assert_eq!(labels(&server)[2..], ["typed", "thread", "last"]);
     let focused = server.app.state.active.unwrap();
     assert_eq!(labels(&server)[focused], "last");
+}
+
+#[tokio::test]
+async fn threads_run_command_no_draft_workspace_is_kept() {
+    let (writer, _control_rx, _render_rx) = test_client_writer();
+    let (mut server, _) = completion_guard_server(writer);
+    server.app.state.default_shell = "/bin/sh".into();
+
+    // An editor workspace is no draft: untagged, and the next thread keeps it.
+    run_with(&mut server, "editor", true);
+    let editor = server.app.state.workspaces.last().unwrap();
+    assert!(!editor
+        .metadata_tokens
+        .values()
+        .contains_key(crate::app::FORK_DRAFT_TOKEN));
+    run_new(&mut server, "thread");
+    assert_eq!(labels(&server)[2..], ["editor", "thread"]);
 }
 
 fn call(server: &mut HeadlessServer, method: api::schema::Method) -> serde_json::Value {
@@ -184,6 +206,7 @@ async fn threads_run_command_restarts_a_pane_in_place() {
             cwd: None,
             label: None,
             focus: true,
+            no_draft: false,
         }),
     );
     let pane = &response["result"]["pane"];
@@ -236,6 +259,7 @@ async fn threads_run_command_creates_a_labelled_workspace() {
             cwd: Some(cwd),
             label: Some("PROJ-7\u{1b}".into()),
             focus: true,
+            no_draft: false,
         }),
     );
     assert!(
@@ -270,6 +294,7 @@ async fn threads_run_command_creates_a_labelled_workspace() {
             cwd: None,
             label: None,
             focus: false,
+            no_draft: false,
         }),
     );
     assert_eq!(rejected["error"]["code"], "pane_run_failed");

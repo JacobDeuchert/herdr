@@ -27,4 +27,9 @@ pub struct PaneRunCommandParams {
     pub label: Option<String>,
     #[serde(default)]
     pub focus: bool,
+    /// Do not tag a workspace this call creates as a thread draft (`fork.draft`):
+    /// the command is no thread (an editor), so the workspace stays listed
+    /// and the next new thread does not close it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_draft: bool,
 }

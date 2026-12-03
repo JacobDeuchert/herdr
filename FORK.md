@@ -691,11 +691,13 @@ plus, inside the 0005 files: `ThreadsConfig::{new_key, new_command,
 project_command, new_keybinds}`, `TICKET_PLACEHOLDER` and `DIR_PLACEHOLDER`
 (exported from `src/config.rs`); `DRAFT_TOKEN` and `DRAFT_PROMPT_TOKEN` (re-exported
 from `src/app/mod.rs` as `FORK_DRAFT_TOKEN` / `FORK_DRAFT_PROMPT_TOKEN`); `InboxLine::Draft`;
-`ClientThreads::{new_key, new_command, project_command}`; the reader fetches tickets
+`ClientThreads::{new_key, new_command, project_command,
+project_editor_command}` (and `ThreadsConfig::project_editor_command`); the reader fetches tickets
 (`ensure_reader(url, tickets)`, `FeedState::tickets*`); `fork_threads_open`
 split into `fork_threads_machine` + `fork_threads_run` (shared with the
 picker); `replace_or_add` split out of `plan_open`; the pending open holds an
-`OpenTarget` (`Thread(id)` | `NewForTicket(label)` | `NewForProject(id)`).
+`OpenTarget` (`Thread(id)` | `NewForTicket(label)` | `NewForProject(id)` |
+`EditProject(id)`); `PaneRunCommandParams::no_draft`.
 
 behaviour:
 
@@ -704,6 +706,7 @@ behaviour:
 new_key = "prefix+t"                                  # empty (default): picker off
 new_command = 'd="$(tk dir {ticket})" && cd "$d" && exec t3t'   # default; {ticket} = ticket label
 project_command = "cd {dir} && exec t3t"              # default; {dir} = project root, single-quoted
+project_editor_command = "cd {dir} && exec nvim"      # default; shift+enter on a project
 ```
 
 - Data: with `new_key` set, the reader also fetches `GET <url>/api/tickets`
@@ -749,6 +752,13 @@ project_command = "cd {dir} && exec t3t"              # default; {dir} = project
 - Enter on a project: always a new workspace labelled with the project
   title, `cwd` = the root, command `project_command` with `{dir}` replaced
   by the root in single quotes. Same run path (`OpenTarget::NewForProject`).
+- Shift+Enter on a project (added 2026-12-03): the same, but running
+  `project_editor_command` (nvim) (`OpenTarget::EditProject`), and
+  `pane.run_command` gets `no_draft: true`, so the workspace is not tagged
+  `fork.draft`: an editor never reports a thread, so a draft would stay
+  hidden and the next new thread would close it. The action line reads
+  `… · shift+↵ editor`. Shift+Enter on a ticket does nothing. Needs the
+  host terminal to report shift+enter (kitty keyboard protocol).
 - Drafts: a workspace `pane.run_command` creates (picker or a thread row
   without a workspace) gets the server token `fork.draft` = the requested
   label; the server removes it when a pane in the workspace reports a
