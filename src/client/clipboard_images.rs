@@ -9,6 +9,49 @@ use crate::protocol::{ClientClipboardImageTarget, ClientMessage};
 
 use super::{write_to_server, ClientError};
 
+/// Return true when the shortcut is consumed, including an empty clipboard
+/// in text mode. Otherwise let the original key reach the remote application.
+pub(super) fn bridge_clipboard_shortcut(
+    stream: &mut impl super::ClientMessageSink,
+    target: ClientClipboardImageTarget,
+    allow_text: bool,
+    read_image: impl FnOnce() -> Option<crate::platform::ClipboardImage>,
+    read_text: impl FnOnce() -> Option<String>,
+) -> Result<bool, ClientError> {
+    use crate::protocol::ClientPaneInputEvent::Paste;
+
+    if let Some(image) = read_image() {
+        write_remote_image_to_server(stream, target, image, "clipboard paste")?;
+        return Ok(true);
+    }
+    if !allow_text {
+        return Ok(false);
+    }
+    let Some(mut text) = read_text() else {
+        return Ok(true);
+    };
+    // Clipboard content must not terminate bracketed paste and inject keys.
+    text.retain(|c| c != '\x1b' && c != '\u{9b}');
+    if text.is_empty() {
+        return Ok(true);
+    }
+    let message = match target {
+        ClientClipboardImageTarget::Pane(pane_id) => ClientMessage::ClientShellPaneInput {
+            pane_id,
+            events: vec![Paste(text)],
+        },
+        ClientClipboardImageTarget::Popup(terminal_id) => ClientMessage::ClientShellPopupInput {
+            terminal_id,
+            events: vec![Paste(text)],
+        },
+        ClientClipboardImageTarget::DirectTerminal => ClientMessage::Input {
+            data: format!("\x1b[200~{text}\x1b[201~").into_bytes(),
+        },
+    };
+    write_to_server(stream, &message).map_err(ClientError::ConnectionLost)?;
+    Ok(true)
+}
+
 pub(super) fn write_remote_image_to_server(
     stream: &mut impl super::ClientMessageSink,
     target: ClientClipboardImageTarget,
@@ -250,5 +293,98 @@ fn recognized_image_extension(extension: &str) -> Option<&'static str> {
         Some("bmp")
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::ClientClipboardImageTarget::{DirectTerminal, Pane, Popup};
+    use crate::protocol::ClientPaneInputEvent::Paste;
+
+    #[derive(Default)]
+    struct Sink(Vec<ClientMessage>);
+
+    impl crate::client::ClientMessageSink for Sink {
+        fn send_client_message(&mut self, message: &ClientMessage) -> std::io::Result<()> {
+            self.0.push(message.clone());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn clipboard_shortcut_only_reads_text_on_opted_in_image_miss() {
+        let mut sink = Sink::default();
+        let never = || panic!("unexpected text read");
+        assert!(
+            !bridge_clipboard_shortcut(&mut sink, DirectTerminal, false, || None, never).unwrap()
+        );
+        assert!(
+            bridge_clipboard_shortcut(&mut sink, DirectTerminal, true, || None, || None).unwrap()
+        );
+        assert!(sink.0.is_empty());
+
+        let image = || {
+            Some(crate::platform::ClipboardImage {
+                bytes: vec![1],
+                extension: "png",
+            })
+        };
+        assert!(bridge_clipboard_shortcut(&mut sink, DirectTerminal, true, image, never).unwrap());
+        assert!(matches!(
+            sink.0.as_slice(),
+            [ClientMessage::ClipboardImage { .. }]
+        ));
+    }
+
+    #[test]
+    fn clipboard_text_is_one_paste_for_each_remote_target() {
+        let mut sink = Sink::default();
+        let text = "  Grüße\nsecond line\n";
+        for target in [Pane("p".into()), Popup("t".into()), DirectTerminal] {
+            assert!(bridge_clipboard_shortcut(
+                &mut sink,
+                target,
+                true,
+                || None,
+                || Some(text.into())
+            )
+            .unwrap());
+        }
+        assert_eq!(
+            sink.0,
+            vec![
+                ClientMessage::ClientShellPaneInput {
+                    pane_id: "p".into(),
+                    events: vec![Paste(text.into())]
+                },
+                ClientMessage::ClientShellPopupInput {
+                    terminal_id: "t".into(),
+                    events: vec![Paste(text.into())]
+                },
+                ClientMessage::Input {
+                    data: format!("\x1b[200~{text}\x1b[201~").into_bytes()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn clipboard_text_cannot_end_direct_paste_early() {
+        let mut sink = Sink::default();
+        bridge_clipboard_shortcut(
+            &mut sink,
+            DirectTerminal,
+            true,
+            || None,
+            || Some("a\x1b[201~b".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            sink.0,
+            vec![ClientMessage::Input {
+                data: b"\x1b[200~a[201~b\x1b[201~".to_vec()
+            }]
+        );
     }
 }

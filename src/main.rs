@@ -277,6 +277,7 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # Set false to reduce visible flashing when switching back to Herdr.
 # Trade-off: rare host terminal surface corruption may persist until the next full redraw.
 # redraw_on_focus_gained = true
+# remote_text_paste = false # fall back to host text on keys.remote_image_paste
 
 # Pane scrollback lines to scroll per mouse wheel notch.
 # mouse_scroll_lines = 3

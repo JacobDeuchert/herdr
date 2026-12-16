@@ -958,6 +958,8 @@ pub struct UiConfig {
     pub right_click_passthrough_modifier: RightClickPassthroughModifierConfig,
     /// Force a full host-terminal redraw when the outer terminal regains focus. Default: true.
     pub redraw_on_focus_gained: bool,
+    /// Paste host text when the remote image shortcut finds no image. Default: false.
+    pub remote_text_paste: bool,
     /// Lines to scroll per mouse wheel notch. Default: 3.
     pub mouse_scroll_lines: Option<NonZeroUsize>,
     /// Ask for confirmation before closing a workspace. Default: true.
@@ -1213,6 +1215,7 @@ impl Default for UiConfig {
             host_cursor: HostCursorModeConfig::Auto,
             right_click_passthrough_modifier: RightClickPassthroughModifierConfig::default(),
             redraw_on_focus_gained: true,
+            remote_text_paste: false,
             mouse_scroll_lines: None,
             confirm_close: true,
             prompt_new_tab_name: true,
@@ -1842,6 +1845,7 @@ right_click_passthrough_modifier = "{value}"
     fn redraw_on_focus_gained_default_on_and_parse() {
         let default_config = Config::default();
         assert!(default_config.ui.redraw_on_focus_gained);
+        assert!(!default_config.ui.remote_text_paste);
 
         let toml = r#"
 [ui]

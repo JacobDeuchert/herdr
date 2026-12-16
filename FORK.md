@@ -978,6 +978,20 @@ Manual: with the client stopped, replace `/tmp/hssh-<uid>/<name>` with a
 dead socket (`python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' <path>`),
 start herdr: the saved machine attaches on the first attempt.
 
+## 0008 opt-in remote clipboard text paste
+
+Set `[ui] remote_text_paste = true` on the host. This reserves
+`keys.remote_image_paste` (Ctrl+V by default) in remote terminals, including
+Vim. Leave disabled for the upstream raw-key fallback. No clipboard polling
+or text files on the VM.
+
+Reapply: carry the default-off UI flag alongside `redraw_on_focus_gained`
+through client startup and reload. At the three clipboard shortcut checks in
+`src/client/mod.rs`, try the image first, then read host text only for the
+explicit key (never an empty terminal paste). Send a semantic paste to the
+same pane or popup, or bracketed bytes for direct attach. Consume an empty
+clipboard. Keep file drops and local sessions unchanged.
+
 ## Not patched, deliberately
 
 Things the tmux config used to do that this fork does *not* try to restore:

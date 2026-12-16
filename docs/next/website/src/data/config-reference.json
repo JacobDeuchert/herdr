@@ -941,6 +941,12 @@
           "description": "Force a full host-terminal redraw when the outer terminal regains focus."
         },
         {
+          "key": "ui.remote_text_paste",
+          "type": "boolean",
+          "default": "false",
+          "description": "Paste host text when the remote image shortcut finds no image."
+        },
+        {
           "key": "ui.mouse_scroll_lines",
           "type": "integer",
           "default": "3",

@@ -1077,11 +1077,11 @@ fn read_clipboard_text_commands() -> Vec<ClipboardCommand> {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         commands.push(ClipboardCommand {
             program: "wl-paste",
-            args: &["--type", "text/plain;charset=utf-8"],
+            args: &["--no-newline", "--type", "text/plain;charset=utf-8"],
         });
         commands.push(ClipboardCommand {
             program: "wl-paste",
-            args: &["--type", "text/plain"],
+            args: &["--no-newline", "--type", "text/plain"],
         });
     }
 
@@ -1972,6 +1972,9 @@ mod tests {
         let commands = read_clipboard_text_commands();
         assert_eq!(commands[0].program, "wl-paste");
         assert_eq!(commands[1].program, "wl-paste");
+        assert!(commands[..2]
+            .iter()
+            .all(|cmd| cmd.args.contains(&"--no-newline")));
         assert_eq!(commands[2].program, "xclip");
         assert_eq!(commands[3].program, "xsel");
     }

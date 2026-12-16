@@ -772,13 +772,14 @@ fn reload_local_client_config_refreshes_local_client_presentation_state() {
     ));
     std::fs::write(
         &path,
-        "[ui]\nredraw_on_focus_gained = false\nhost_cursor = \"drawn\"\nmouse_capture = false\n",
+        "[ui]\nredraw_on_focus_gained = false\nremote_text_paste = true\nhost_cursor = \"drawn\"\nmouse_capture = false\n",
     )
     .unwrap();
     let path_string = path.to_string_lossy().to_string();
     let _env = EnvVarGuard::set(crate::config::CONFIG_PATH_ENV_VAR, &path_string);
     let mut sound_config = crate::config::SoundConfig::default();
     let mut redraw_on_focus_gained = true;
+    let mut remote_text_paste = false;
     let mut draw_host_cursor = false;
     let mut remote_image_paste_key = None;
     let mut mouse_capture = true;
@@ -786,11 +787,13 @@ fn reload_local_client_config_refreshes_local_client_presentation_state() {
     reload_local_client_config(
         &mut sound_config,
         &mut redraw_on_focus_gained,
+        &mut remote_text_paste,
         &mut draw_host_cursor,
         &mut remote_image_paste_key,
         &mut mouse_capture,
     );
 
+    assert!(remote_text_paste);
     assert!(!redraw_on_focus_gained);
     assert!(draw_host_cursor);
     assert!(!mouse_capture);
@@ -813,6 +816,7 @@ fn reload_local_client_config_keeps_ui_preferences_when_ui_is_invalid() {
     let _env = EnvVarGuard::set(crate::config::CONFIG_PATH_ENV_VAR, &path_string);
     let mut sound_config = crate::config::SoundConfig::default();
     let mut redraw_on_focus_gained = false;
+    let mut remote_text_paste = true;
     let mut draw_host_cursor = true;
     let mut remote_image_paste_key = None;
     let mut mouse_capture = false;
@@ -820,11 +824,13 @@ fn reload_local_client_config_keeps_ui_preferences_when_ui_is_invalid() {
     reload_local_client_config(
         &mut sound_config,
         &mut redraw_on_focus_gained,
+        &mut remote_text_paste,
         &mut draw_host_cursor,
         &mut remote_image_paste_key,
         &mut mouse_capture,
     );
 
+    assert!(remote_text_paste);
     assert!(!mouse_capture);
     assert!(!redraw_on_focus_gained);
     assert!(draw_host_cursor);

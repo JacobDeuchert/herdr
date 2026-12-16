@@ -216,6 +216,7 @@ fn run_client_with_mode(
         sound_config: loaded_config.config.ui.sound,
         mouse_scroll_lines,
         redraw_on_focus_gained,
+        remote_text_paste: loaded_config.config.ui.remote_text_paste,
         host_cursor,
         kitty_graphics_enabled,
         pixel_geometry_enabled,
@@ -486,6 +487,7 @@ async fn run_client_loop(
         mouse_scroll_lines: config.mouse_scroll_lines,
         remote_image_paste_key: config.remote_image_paste_key,
         redraw_on_focus_gained: config.redraw_on_focus_gained,
+        remote_text_paste: config.remote_text_paste,
         repaint_pending: false,
         presentation_frozen: false,
         deferred_local_activation: None,
@@ -872,19 +874,14 @@ async fn run_client_loop(
                             &data,
                             image_bridge_active,
                             state.remote_image_paste_key,
-                        ) {
-                            if let Some(image) = crate::platform::read_clipboard_image() {
-                                write_remote_image_to_server(
-                                    &mut write_stream,
-                                    target,
-                                    image,
-                                    "clipboard paste",
-                                )?;
-                                continue;
-                            }
-                            info!(
-                                "clipboard image paste trigger received, but local clipboard has no image"
-                            );
+                        ) && clipboard_images::bridge_clipboard_shortcut(
+                            &mut write_stream,
+                            target.clone(),
+                            state.remote_text_paste && data != b"\x1b[200~\x1b[201~",
+                            crate::platform::read_clipboard_image,
+                            crate::platform::read_clipboard_text,
+                        )? {
+                            continue;
                         }
                         if let Some(image) =
                             read_image_file_from_terminal_drop(&data, image_bridge_active)
@@ -1011,19 +1008,14 @@ async fn run_client_loop(
                     &data,
                     image_bridge_active,
                     state.remote_image_paste_key,
-                ) {
-                    if let Some(image) = crate::platform::read_clipboard_image() {
-                        write_remote_image_to_server(
-                            &mut write_stream,
-                            crate::protocol::ClientClipboardImageTarget::DirectTerminal,
-                            image,
-                            "clipboard paste",
-                        )?;
-                        continue;
-                    }
-                    info!(
-                        "clipboard image paste trigger received, but local clipboard has no image"
-                    );
+                ) && clipboard_images::bridge_clipboard_shortcut(
+                    &mut write_stream,
+                    crate::protocol::ClientClipboardImageTarget::DirectTerminal,
+                    state.remote_text_paste && data != b"\x1b[200~\x1b[201~",
+                    crate::platform::read_clipboard_image,
+                    crate::platform::read_clipboard_text,
+                )? {
+                    continue;
                 }
                 if let Some(image) = read_image_file_from_terminal_drop(&data, image_bridge_active)
                 {
@@ -1197,19 +1189,18 @@ async fn run_client_loop(
                             &events,
                             image_bridge_active,
                             state.remote_image_paste_key,
-                        ) {
-                            if let Some(image) = crate::platform::read_clipboard_image() {
-                                write_remote_image_to_server(
-                                    &mut write_stream,
-                                    target,
-                                    image,
-                                    "clipboard paste",
-                                )?;
-                                continue;
-                            }
-                            info!(
-                                "clipboard image paste trigger received, but local clipboard has no image"
-                            );
+                        ) && clipboard_images::bridge_clipboard_shortcut(
+                            &mut write_stream,
+                            target.clone(),
+                            state.remote_text_paste
+                                && !matches!(
+                                    events.as_slice(),
+                                    [crate::protocol::ClientInputEvent::Paste { .. }]
+                                ),
+                            crate::platform::read_clipboard_image,
+                            crate::platform::read_clipboard_text,
+                        )? {
+                            continue;
                         }
                         if let Some(image) =
                             read_image_file_from_client_events(&events, image_bridge_active)
