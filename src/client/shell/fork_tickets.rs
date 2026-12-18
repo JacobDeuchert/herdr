@@ -23,8 +23,8 @@
 //! Like the thread view, the picker lives in a process-wide cell so upstream
 //! state and overlay types stay untouched; it is not a `ClientShellOverlay`.
 
-use super::fork_threads::{self, CommandTemplate, OpenPlan, OpenTarget};
-use super::fork_threads_feed::{sanitize_text, ThreadRow};
+use super::fork_threads::{self, OpenPlan, OpenTarget};
+use super::fork_threads_feed::sanitize_text;
 use super::text_editor::TextEditor;
 use super::*;
 use std::sync::{Arc, Mutex};
@@ -287,47 +287,13 @@ pub(super) fn plan_project_open(project: &ProjectRow) -> OpenPlan {
     }
 }
 
-/// What starting a new thread for `ticket` does on the thread machine. The
-/// ticket's workspace is the one whose history names a thread of the ticket
-/// (as in `plan_open`), else one labelled with the ticket.
-pub(super) fn plan_ticket_open(
-    snapshot: &ClientShellSnapshot,
-    template: &CommandTemplate,
-    rows: &[ThreadRow],
-    ticket: &TicketRow,
-) -> OpenPlan {
-    let threads = rows
-        .iter()
-        .filter(|row| {
-            row.ticket
-                .as_ref()
-                .is_some_and(|other| other.label == ticket.label)
-        })
-        .map(|row| row.id.as_str())
-        .collect::<Vec<_>>();
-    let owner = snapshot
-        .workspaces
-        .iter()
-        .find(|workspace| {
-            !threads.is_empty()
-                && fork_threads::workspace_threads(workspace, template)
-                    .iter()
-                    .any(|thread| threads.contains(&thread.as_str()))
-        })
-        .or_else(|| {
-            snapshot
-                .workspaces
-                .iter()
-                .find(|workspace| workspace.label == ticket.label)
-        });
-    match owner {
-        Some(workspace) => {
-            fork_threads::replace_or_add(snapshot, template, workspace.workspace_id.clone())
-        }
-        None => OpenPlan::Create {
-            cwd: ticket.dir.clone(),
-            label: ticket.label.clone(),
-        },
+/// A new thread for `ticket` always gets its own workspace, labelled with
+/// the ticket, in the ticket's `dir` when set: picking a ticket is a context
+/// switch, so it never joins (or replaces a pane in) an existing workspace.
+pub(super) fn plan_ticket_open(ticket: &TicketRow) -> OpenPlan {
+    OpenPlan::Create {
+        cwd: ticket.dir.clone(),
+        label: ticket.label.clone(),
     }
 }
 
@@ -582,11 +548,9 @@ impl ClientShellState {
         let Some(endpoint_id) = self.fork_threads_machine(outcome) else {
             return;
         };
-        let rows = fork_threads::view().rows;
-        let template = self.config.threads.template.clone();
         let plan = self
             .fork_threads_snapshot(&endpoint_id)
-            .map(|snapshot| plan_ticket_open(snapshot, &template, &rows, ticket));
+            .map(|_| plan_ticket_open(ticket));
         let command = ticket_command(&self.config.threads.new_command, &ticket.label);
         self.fork_threads_run(
             endpoint_id,
@@ -672,45 +636,15 @@ impl ClientShellState {
         else {
             return format!("no saved machine labelled \"{}\"", threads.machine);
         };
-        let Some(snapshot) = self.fork_threads_snapshot(&endpoint_id) else {
+        if self.fork_threads_snapshot(&endpoint_id).is_none() {
             return "thread machine not connected".into();
-        };
-        let label_of = |workspace_id: &str| {
-            snapshot
-                .workspaces
-                .iter()
-                .find(|workspace| workspace.workspace_id == workspace_id)
-                .map(|workspace| workspace.label.clone())
-                .unwrap_or_default()
-        };
-        let pane_workspace = |pane_id: &str| {
-            snapshot
-                .agents
-                .iter()
-                .find(|agent| agent.pane_id == pane_id)
-                .map(|agent| label_of(&agent.workspace_id))
-                .unwrap_or_default()
-        };
-        match plan_ticket_open(
-            snapshot,
-            &threads.template,
-            &fork_threads::view().rows,
-            ticket,
-        ) {
-            OpenPlan::Replace(pane_id) => {
-                format!(
-                    "new thread in place of the thread pane in {}",
-                    pane_workspace(&pane_id)
-                )
-            }
-            OpenPlan::AddTo(workspace_id) => {
-                format!("new thread pane in {}", label_of(&workspace_id))
-            }
+        }
+        match plan_ticket_open(ticket) {
             OpenPlan::Create { cwd, label } => match cwd {
                 Some(cwd) => format!("new workspace {label} in {cwd}"),
                 None => format!("new workspace {label}"),
             },
-            OpenPlan::FocusPane(_) => String::new(),
+            OpenPlan::AddTo(_) | OpenPlan::FocusPane(_) => String::new(),
         }
     }
 

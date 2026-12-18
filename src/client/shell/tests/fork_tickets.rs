@@ -139,10 +139,6 @@ fn ticket_threads() -> Vec<crate::client::shell::fork_threads_feed::ThreadRow> {
     rows
 }
 
-fn template() -> fork_threads::CommandTemplate {
-    fork_threads::CommandTemplate::parse("t3t -r {thread}").unwrap()
-}
-
 fn run_command(outcome: &ClientShellInput) -> crate::api::schema::PaneRunCommandParams {
     outcome
         .actions
@@ -394,46 +390,32 @@ fn tickets_labels_are_validated_before_substitution() {
 }
 
 #[test]
-fn tickets_plan_replaces_adds_or_creates() {
-    let snapshot = ticket_snapshot();
-    let rows = ticket_threads();
+fn tickets_plan_always_creates_a_workspace() {
     let tickets = tickets();
     let ticket = |label: &str| tickets.iter().find(|t| t.label == label).unwrap();
-    // t6's workspace has two t3t panes: the focused one is replaced.
+    // t6 already has a workspace with t3t panes: still a new one, in its dir.
     assert_eq!(
-        plan_ticket_open(&snapshot, &template(), &rows, ticket("t6")),
-        OpenPlan::Replace("pane_b".into())
+        plan_ticket_open(ticket("t6")),
+        OpenPlan::Create {
+            cwd: Some("/home/dev/work/t6-iana".into()),
+            label: "t6".into()
+        }
     );
-    // t11's workspace has no t3t pane: add one.
+    // t11's workspace has no t3t pane: a new workspace all the same.
     assert_eq!(
-        plan_ticket_open(&snapshot, &template(), &rows, ticket("t11")),
-        OpenPlan::AddTo("ws_3".into())
+        plan_ticket_open(ticket("t11")),
+        OpenPlan::Create {
+            cwd: Some("/home/dev/work/t11".into()),
+            label: "t11".into()
+        }
     );
-    // t13 has no workspace and no dir; t9 none either.
+    // t13 has no dir.
     assert_eq!(
-        plan_ticket_open(&snapshot, &template(), &rows, ticket("t13")),
+        plan_ticket_open(ticket("t13")),
         OpenPlan::Create {
             cwd: None,
             label: "t13".into()
         }
-    );
-    // With a dir and no threads: the dir is the cwd.
-    let mut parked = ticket("t6").clone();
-    parked.label = "t77".into();
-    assert_eq!(
-        plan_ticket_open(&snapshot, &template(), &rows, &parked),
-        OpenPlan::Create {
-            cwd: Some("/home/dev/work/t6-iana".into()),
-            label: "t77".into()
-        }
-    );
-    // A workspace labelled with the ticket (opened before its t3t reported
-    // a thread) is the ticket's workspace too.
-    let mut labelled = snapshot.clone();
-    labelled.workspaces[0].label = "t13".into();
-    assert_eq!(
-        plan_ticket_open(&labelled, &template(), &rows, ticket("t13")),
-        OpenPlan::AddTo("ws_1".into())
     );
 }
 
@@ -447,10 +429,10 @@ fn tickets_picker_filters_and_enter_runs_the_new_command() {
         .iter()
         .any(|row| row.contains("5 tickets · 2 projects")));
     assert!(rows.iter().any(|row| row.contains("redmine:3745")));
-    // The selected ticket (t11) has a workspace without a t3t pane.
+    // The selected ticket (t11) has a workspace, but gets a new one.
     assert!(
         rows.iter()
-            .any(|row| row.contains("new thread pane in space 3")),
+            .any(|row| row.contains("new workspace t11 in /home/dev/work/t11")),
         "{rows:#?}"
     );
     type_text(&mut state, "iana");
@@ -460,7 +442,8 @@ fn tickets_picker_filters_and_enter_runs_the_new_command() {
     assert!(!fork_tickets::picker_open());
     let params = run_command(&outcome);
     assert_eq!(params.command, r#"d="$(tk dir t6)" && cd "$d" && exec t3t"#);
-    assert_eq!(params.replace_pane_id.as_deref(), Some("pane_b"));
+    assert_eq!((params.replace_pane_id, params.workspace_id), (None, None));
+    assert_eq!(params.label.as_deref(), Some("t6"));
 
     // ctrl+n moves, Enter on a parked ticket creates its workspace.
     let mut state = local_state();
@@ -549,12 +532,12 @@ fn tickets_open_on_another_machine_waits_for_it() {
     open_picker(&mut state);
     type_text(&mut state, "t6");
     let outcome = press(&mut state, KeyCode::Enter, KeyModifiers::NONE);
-    // The local machine is shown: switch to the VM's t3t pane first.
+    // The local machine is shown: switch to the VM first.
     assert!(
         matches!(outcome.actions.as_slice(), [ClientShellAction::ActivateEndpoint {
             endpoint_id,
-            target: Some(ClientEndpointFocusTarget::Pane(pane)),
-        }] if *endpoint_id == remote && pane == "pane_b"),
+            target: None,
+        }] if *endpoint_id == remote),
         "{:?}",
         outcome.actions
     );
@@ -579,6 +562,7 @@ fn tickets_open_on_another_machine_waits_for_it() {
     state.fork_threads_tick(&mut outcome);
     let params = run_command(&outcome);
     assert_eq!(params.command, r#"d="$(tk dir t6)" && cd "$d" && exec t3t"#);
-    assert_eq!(params.replace_pane_id.as_deref(), Some("pane_b"));
+    assert_eq!((params.replace_pane_id, params.workspace_id), (None, None));
+    assert_eq!(params.label.as_deref(), Some("t6"));
     assert_eq!(fork_threads::pending_open_for_test(), None);
 }

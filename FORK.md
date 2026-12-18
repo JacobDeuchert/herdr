@@ -564,10 +564,13 @@ command = "t3t -r {thread}"      # pane command; {thread} = thread id
 - Open (click, bindings, Enter): plan from the thread machine's snapshot.
   Owner workspace = the one whose history names the thread, else one that
   names a thread with the same `ticket.id`. Then: a pane whose resume is the
-  thread → focus it (`pane.focus`); else a pane whose resume runs the
-  command's program → restart in place; else add a pane; no owner → new
-  workspace (`cwd` = thread cwd if it exists there, label = ticket label or
-  title). The last three are one `pane.run_command` call. If the machine is
+  thread → focus it (`pane.focus`); else add a pane to the owner; no owner
+  → new workspace (`cwd` = thread cwd if it exists there, label = ticket
+  label or title). The last two are one `pane.run_command` call. Amended
+  2026-12-18: there was a third case, "a pane whose resume runs the
+  command's program → restart in place", dropped because it closed a live
+  thread's pane (two threads in a workspace, close one pane, reopen that
+  thread: it took the other one's pane). If the machine is
   not the shown one, the client shows it first (workspace/pane target) and
   finishes the open on the client timer once its surface is up (20 s
   limit).
@@ -695,7 +698,7 @@ from `src/app/mod.rs` as `FORK_DRAFT_TOKEN` / `FORK_DRAFT_PROMPT_TOKEN`); `Inbox
 project_editor_command}` (and `ThreadsConfig::project_editor_command`); the reader fetches tickets
 (`ensure_reader(url, tickets)`, `FeedState::tickets*`); `fork_threads_open`
 split into `fork_threads_machine` + `fork_threads_run` (shared with the
-picker); `replace_or_add` split out of `plan_open`; the pending open holds an
+picker); the pending open holds an
 `OpenTarget` (`Thread(id)` | `NewForTicket(label)` | `NewForProject(id)` |
 `EditProject(id)`); `PaneRunCommandParams::no_draft`.
 
@@ -740,13 +743,10 @@ project_editor_command = "cd {dir} && exec nvim"      # default; shift+enter on 
   every key, committed text and paste while open; a mouse press closes it.
   Loading and offline (with the error when there is no list yet) show in
   the picker.
-- Enter: plan on the thread machine's snapshot. The ticket's workspace is
-  the one whose history names a thread whose row has that `ticket.label`,
-  else one labelled with the ticket (a workspace the picker created before
-  its t3t reported a thread). It has a thread pane → restart it in place
-  (focused one first, `OpenPlan::Replace`), else add one (`AddTo`); no
-  workspace → new workspace labelled with the ticket, `cwd` = the ticket's
-  `dir` when set. Command: `new_command` with `{ticket}` replaced after the
+- Enter: always a new workspace labelled with the ticket, `cwd` = the
+  ticket's `dir` when set: picking a ticket is a context switch (amended
+  2026-12-18; it used to restart the ticket workspace's thread pane in place
+  or add one there, see the 0005 open amendment). Command: `new_command` with `{ticket}` replaced after the
   label passed `^t[0-9]+$`. Same `fork_threads_run` path as a thread row,
   including showing the machine first and finishing on the client timer.
 - Enter on a project: always a new workspace labelled with the project

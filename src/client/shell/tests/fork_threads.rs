@@ -1009,7 +1009,7 @@ fn threads_draft_row_click_and_enter_show_its_workspace() {
 }
 
 #[test]
-fn threads_plan_covers_focus_restart_add_and_create() {
+fn threads_plan_covers_focus_add_and_create() {
     let snapshot = mapped_snapshot();
     let rows = sample_threads();
     let template = template();
@@ -1019,10 +1019,10 @@ fn threads_plan_covers_focus_restart_add_and_create() {
         plan_open(&snapshot, &template, &rows, "t4"),
         Some(OpenPlan::FocusPane("pane_2".into()))
     );
-    // t2 belongs to ws_2, whose thread pane shows t4: restart it in place.
+    // t2 belongs to ws_2, whose thread pane shows t4: t4 stays, a pane is added.
     assert_eq!(
         plan_open(&snapshot, &template, &rows, "t2"),
-        Some(OpenPlan::Replace("pane_2".into()))
+        Some(OpenPlan::AddTo("ws_2".into()))
     );
     // t1 has no ticket and no workspace.
     assert_eq!(
@@ -1042,7 +1042,7 @@ fn threads_plan_covers_focus_restart_add_and_create() {
     rows.push(thread("t5", Some("PROJ-1"), RowStatus::Ready));
     assert_eq!(
         plan_open(&snapshot, &template, &rows, "t5"),
-        Some(OpenPlan::Replace("pane_2".into()))
+        Some(OpenPlan::AddTo("ws_2".into()))
     );
     // Without a thread pane, a pane is added.
     let mut no_pane = snapshot.clone();
@@ -1060,7 +1060,8 @@ fn threads_click_runs_the_planned_action() {
     let outcome = click_thread(&mut state, "t2");
     let params = run_command(&outcome);
     assert_eq!(params.command, "t3t -r t2");
-    assert_eq!(params.replace_pane_id.as_deref(), Some("pane_2"));
+    assert_eq!(params.replace_pane_id, None);
+    assert_eq!(params.workspace_id.as_deref(), Some("ws_2"));
     assert!(params.focus);
 
     let mut state = mapped_state();

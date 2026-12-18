@@ -1194,8 +1194,6 @@ pub(super) fn machine_endpoint_id(
 pub(super) enum OpenPlan {
     /// A pane already shows the thread.
     FocusPane(String),
-    /// Restart this thread pane in place on the thread.
-    Replace(String),
     /// Add a thread pane to this workspace.
     AddTo(String),
     /// New workspace for the thread.
@@ -1255,28 +1253,8 @@ pub(super) fn plan_open(
     }) {
         return Some(OpenPlan::FocusPane(agent.pane_id.clone()));
     }
-    Some(replace_or_add(snapshot, template, workspace_id))
-}
-
-/// Restart the workspace's thread pane (the focused one first) in place, or
-/// add one when it has none. A thread pane is one whose reported resume
-/// command runs `command`'s program.
-pub(super) fn replace_or_add(
-    snapshot: &ClientShellSnapshot,
-    template: &CommandTemplate,
-    workspace_id: String,
-) -> OpenPlan {
-    let mut thread_panes = snapshot
-        .agents
-        .iter()
-        .filter(|agent| agent.workspace_id == workspace_id)
-        .filter(|agent| agent_resume(agent).is_some_and(|line| template.runs_program(line)))
-        .collect::<Vec<_>>();
-    thread_panes.sort_by_key(|agent| !agent.focused);
-    match thread_panes.first() {
-        Some(agent) => OpenPlan::Replace(agent.pane_id.clone()),
-        None => OpenPlan::AddTo(workspace_id),
-    }
+    // Never in place of another thread pane: that thread may still be live.
+    Some(OpenPlan::AddTo(workspace_id))
 }
 
 /// What an open opens: a listed thread, or a new thread for a ticket or
@@ -1399,9 +1377,6 @@ impl ClientShellState {
             // pane.run_command goes to the shown machine; show it first and
             // finish on the client timer once its surface is up.
             let focus = match &plan {
-                Some(OpenPlan::Replace(pane_id)) => {
-                    Some(ClientEndpointFocusTarget::Pane(pane_id.clone()))
-                }
                 Some(OpenPlan::AddTo(workspace_id)) => {
                     Some(ClientEndpointFocusTarget::Workspace(workspace_id.clone()))
                 }
@@ -1438,7 +1413,6 @@ impl ClientShellState {
         };
         match plan {
             OpenPlan::FocusPane(_) => return,
-            OpenPlan::Replace(pane_id) => params.replace_pane_id = Some(pane_id),
             OpenPlan::AddTo(workspace_id) => params.workspace_id = Some(workspace_id),
             OpenPlan::Create { cwd, label } => {
                 params.cwd = cwd;
