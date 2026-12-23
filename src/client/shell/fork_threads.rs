@@ -1289,6 +1289,57 @@ pub(super) fn pending_open_for_test() -> Option<(ClientEndpointId, OpenTarget)> 
 static PENDING: std::sync::Mutex<Option<PendingOpen>> = std::sync::Mutex::new(None);
 const PENDING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// The thread workspace on screen at the last client tick, to notice that it
+/// closed (whoever closed it: a key, `s`, or its `t3t` exiting).
+struct WatchedWorkspace {
+    endpoint_id: ClientEndpointId,
+    boot_id: String,
+    workspace_id: String,
+    /// Threads the workspace ever showed; never what the focus moves to.
+    threads: Vec<String>,
+}
+
+static WATCHED: std::sync::Mutex<Option<WatchedWorkspace>> = std::sync::Mutex::new(None);
+
+/// The pane of the topmost inbox thread (pinned, then active, in display
+/// order, also past the inbox cap) that has one and is not in `closed`.
+/// Working, snoozed and settled threads never qualify.
+fn next_inbox_pane(
+    snapshot: &ClientShellSnapshot,
+    template: &CommandTemplate,
+    rows: &[ThreadRow],
+    now: i64,
+    closed: &[String],
+) -> Option<String> {
+    let shelves = Shelves {
+        inbox_open: true,
+        ..Shelves::default()
+    };
+    inbox::inbox_lines(rows, now, &shelves, None)
+        .into_iter()
+        .filter_map(|line| match line {
+            InboxLine::Row {
+                index,
+                section: Section::Pinned | Section::Active,
+            } => Some(&rows[index]),
+            _ => None,
+        })
+        // A pinned thread stays in the inbox while it works.
+        .filter(|row| !row.inbox.working && !closed.contains(&row.id))
+        .find_map(|row| {
+            snapshot
+                .agents
+                .iter()
+                .find(|agent| {
+                    agent_resume(agent)
+                        .and_then(|line| template.thread_in(line))
+                        .as_deref()
+                        == Some(row.id.as_str())
+                })
+                .map(|agent| agent.pane_id.clone())
+        })
+}
+
 impl ClientShellState {
     pub(super) fn fork_threads_snapshot(
         &self,
@@ -1431,6 +1482,7 @@ impl ClientShellState {
             return;
         }
         let changed = refresh_view();
+        self.fork_threads_follow_close(outcome);
         let due = clock_tick(inbox::now_millis(), changed);
         outcome.repaint |= changed || due;
         let ready = {
@@ -1453,6 +1505,96 @@ impl ClientShellState {
             Some(OpenTarget::EditProject(id)) => self.fork_projects_open(&id, true, outcome),
             None => {}
         }
+    }
+
+    /// When the thread workspace on screen closed since the last tick, moves
+    /// the focus from the neighbour the server picked to the topmost inbox
+    /// thread with a pane. Without one the server's choice stays.
+    fn fork_threads_follow_close(&mut self, outcome: &mut ClientShellInput) {
+        let threads = &self.config.threads;
+        let shown = machine_endpoint_id(&threads.machine, &self.endpoints)
+            .filter(|endpoint_id| *endpoint_id == self.active_endpoint_id)
+            .zip(self.snapshot.as_deref());
+        let Ok(mut watched) = WATCHED.lock() else {
+            return;
+        };
+        // Another machine is on screen: a close over there moves nothing here.
+        let Some((endpoint_id, snapshot)) = shown else {
+            *watched = None;
+            return;
+        };
+        let focused = snapshot.focused_workspace_id.as_deref();
+        if watched.as_ref().is_some_and(|last| {
+            Some(last.workspace_id.as_str()) == focused
+                && last.boot_id == snapshot.boot_id
+                && last.endpoint_id == endpoint_id
+        }) {
+            // Runs on every client tick: refresh the threads, nothing else.
+            if let (Some(last), Some(workspace)) = (
+                watched.as_mut(),
+                snapshot
+                    .workspaces
+                    .iter()
+                    .find(|workspace| Some(workspace.workspace_id.as_str()) == focused),
+            ) {
+                last.threads = workspace_threads(workspace, &threads.template);
+            }
+            return;
+        }
+        let last = watched.take();
+        *watched = snapshot
+            .workspaces
+            .iter()
+            .find(|workspace| Some(workspace.workspace_id.as_str()) == focused)
+            .map(|workspace| WatchedWorkspace {
+                endpoint_id: endpoint_id.clone(),
+                boot_id: snapshot.boot_id.clone(),
+                workspace_id: workspace.workspace_id.clone(),
+                threads: workspace_threads(workspace, &threads.template),
+            });
+        drop(watched);
+        let Some(last) = last.filter(|last| {
+            !last.threads.is_empty()
+                && last.endpoint_id == endpoint_id
+                && last.boot_id == snapshot.boot_id
+                && !snapshot
+                    .workspaces
+                    .iter()
+                    .any(|workspace| workspace.workspace_id == last.workspace_id)
+        }) else {
+            return;
+        };
+        // Its last pane moved to another workspace and took the focus along.
+        if shown_thread(snapshot, &threads.template)
+            .is_some_and(|thread| last.threads.contains(&thread))
+        {
+            return;
+        }
+        // An open the user asked for is still on its way.
+        if PENDING.lock().is_ok_and(|pending| pending.is_some()) {
+            return;
+        }
+        let pane_id = next_inbox_pane(
+            snapshot,
+            &threads.template,
+            &view().rows,
+            inbox::now_millis(),
+            &last.threads,
+        );
+        let Some(pane_id) = pane_id else {
+            return;
+        };
+        if snapshot.focused_pane_id.as_ref() == Some(&pane_id)
+            || !self.endpoint_is_online(&endpoint_id)
+        {
+            return;
+        }
+        outcome.repaint = true;
+        self.focus_or_activate(
+            endpoint_id,
+            ClientEndpointFocusTarget::Pane(pane_id),
+            outcome,
+        );
     }
 
     /// Only offer settlement for a live T3 agent on the configured machine.

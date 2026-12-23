@@ -558,6 +558,16 @@ command = "t3t -r {thread}"      # pane command; {thread} = thread id
 - Drafts (2026-11-17, see the addendum): `workspace_entries` also drops a
   workspace with the token `fork.draft`, and the panel lists it as a draft
   row below the thread rows (2026-11-25).
+- Focus after a close (2026-12-23, client only): when the workspace on
+  screen owned a thread and is gone (closed by key, `s`, or its `t3t`
+  exiting), the client focuses the pane of the topmost inbox row (pinned,
+  then active, past the cap too) that has a live pane. Working (also when
+  pinned), snoozed and settled threads and those of the closed workspace are
+  skipped; no candidate leaves the server's choice (the neighbour in
+  workspace order). It never starts a `t3t`. Other closes, another machine on
+  screen, a server restart and a moved pane move nothing.
+  `fork_threads_follow_close` compares snapshots in `fork_threads_tick`, so
+  the server's neighbour gets the focus for up to one client tick (100 ms).
 - Hiding: `workspace_entries` drops a workspace whose history names a thread
   that is listed (any machine, by content). When none of its threads is
   listed any more it is a normal workspace again. Nothing closes.

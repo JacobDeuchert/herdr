@@ -1404,3 +1404,169 @@ fn threads_settle_key_asks_before_closing_a_workspace_with_more_panes() {
         );
     }
 }
+
+// --- focus after the shown thread workspace closed -------------------------
+
+/// One workspace per thread (`ws_<id>` / `pane_<id>`) plus the plain ws_1,
+/// with `focused` on screen.
+fn thread_workspaces(threads: &[&str], focused: &str) -> ClientShellSnapshot {
+    let mut projected = snapshot();
+    let base = projected.workspaces[0].clone();
+    projected.workspaces = std::iter::once("1")
+        .chain(threads.iter().copied())
+        .map(|id| {
+            let mut workspace = base.clone();
+            workspace.workspace_id = format!("ws_{id}");
+            workspace.focused = id == focused;
+            workspace.tokens = if id == "1" {
+                Vec::new()
+            } else {
+                vec![(
+                    crate::app::FORK_SESSIONS_TOKEN.to_owned(),
+                    format!("t3t -r {id}"),
+                )]
+            };
+            workspace
+        })
+        .collect();
+    projected.agents = threads
+        .iter()
+        .map(|id| {
+            agent(
+                &format!("pane_{id}"),
+                &format!("ws_{id}"),
+                Some(&format!("t3t -r {id}")),
+                *id == focused,
+            )
+        })
+        .collect();
+    projected.focused_workspace_id = Some(format!("ws_{focused}"));
+    projected.focused_pane_id = Some(format!("pane_{focused}"));
+    projected
+}
+
+/// Ticks on `before`, then on `after`: the pane the client moves to.
+fn focus_after(
+    rows: Vec<ThreadRow>,
+    before: ClientShellSnapshot,
+    after: ClientShellSnapshot,
+) -> Option<String> {
+    fork_threads::set_view_for_test(rows, false);
+    let mut state = ClientShellState::new(threads_config(""));
+    state.set_snapshot(Box::new(before));
+    state.set_pane_surface(surface());
+    let mut outcome = ClientShellInput::default();
+    state.fork_threads_tick(&mut outcome);
+    state.fork_threads_tick(&mut outcome);
+    assert!(outcome.actions.is_empty(), "{:?}", outcome.actions);
+    state.set_snapshot(Box::new(after));
+    state.fork_threads_tick(&mut outcome);
+    let moved = focused_pane(&outcome);
+    // Once per close, even while the server has not answered yet.
+    let mut again = ClientShellInput::default();
+    state.fork_threads_tick(&mut again);
+    assert!(again.actions.is_empty(), "{:?}", again.actions);
+    moved
+}
+
+#[test]
+fn threads_close_moves_focus_to_the_topmost_inbox_thread_with_a_pane() {
+    // Display order t2, t4, t3, t1; t2 has no pane, t1 closes, the server
+    // falls back to the plain workspace.
+    assert_eq!(
+        focus_after(
+            sample_threads(),
+            thread_workspaces(&["t3", "t4", "t1"], "t1"),
+            thread_workspaces(&["t3", "t4"], "1"),
+        )
+        .as_deref(),
+        Some("pane_t4")
+    );
+    // Pinned rows come first.
+    let mut rows = sample_threads();
+    rows[2].inbox.pinned = true;
+    assert_eq!(
+        focus_after(
+            rows,
+            thread_workspaces(&["t3", "t4", "t1"], "t1"),
+            thread_workspaces(&["t3", "t4"], "t4"),
+        )
+        .as_deref(),
+        Some("pane_t3")
+    );
+}
+
+#[test]
+fn threads_close_skips_working_snoozed_and_settled_threads() {
+    let before = || thread_workspaces(&["t2", "t3", "t4", "t1"], "t1");
+    let after = || thread_workspaces(&["t2", "t3", "t4"], "1");
+    let mut rows = sample_threads();
+    // t2 works although pinned, t4 is settled.
+    rows[1].inbox.pinned = true;
+    rows[1].inbox.working = true;
+    rows[3].inbox.settled = true;
+    assert_eq!(
+        focus_after(rows.clone(), before(), after()).as_deref(),
+        Some("pane_t3")
+    );
+    // Nothing left that qualifies: the server's choice stays.
+    rows[2].inbox.snoozed_until = Some(i64::MAX);
+    assert_eq!(focus_after(rows, before(), after()), None);
+}
+
+#[test]
+fn threads_close_keeps_focus_when_the_shown_thread_workspace_did_not_close() {
+    // Another workspace closed.
+    assert_eq!(
+        focus_after(
+            sample_threads(),
+            thread_workspaces(&["t2", "t3", "t1"], "t1"),
+            thread_workspaces(&["t2", "t1"], "t1"),
+        ),
+        None
+    );
+    // The user went elsewhere; the workspace is still open.
+    assert_eq!(
+        focus_after(
+            sample_threads(),
+            thread_workspaces(&["t2", "t1"], "t1"),
+            thread_workspaces(&["t2", "t1"], "1"),
+        ),
+        None
+    );
+    // A plain workspace closed.
+    let mut after = thread_workspaces(&["t2", "t1"], "t1");
+    after.workspaces.remove(0);
+    assert_eq!(
+        focus_after(
+            sample_threads(),
+            thread_workspaces(&["t2", "t1"], "1"),
+            after
+        ),
+        None
+    );
+    // The server restarted: a new boot is not a close.
+    let mut after = thread_workspaces(&["t2"], "1");
+    after.boot_id = "other boot".into();
+    assert_eq!(
+        focus_after(
+            sample_threads(),
+            thread_workspaces(&["t2", "t1"], "t1"),
+            after
+        ),
+        None
+    );
+    // The thread's pane moved to another workspace and kept the focus.
+    let mut after = thread_workspaces(&["t2", "t1"], "t1");
+    after.workspaces.pop();
+    after.agents[1].workspace_id = "ws_1".into();
+    after.focused_workspace_id = Some("ws_1".into());
+    assert_eq!(
+        focus_after(
+            sample_threads(),
+            thread_workspaces(&["t2", "t1"], "t1"),
+            after
+        ),
+        None
+    );
+}
