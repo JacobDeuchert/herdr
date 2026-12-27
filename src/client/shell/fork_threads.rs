@@ -27,6 +27,8 @@ pub(crate) struct ClientThreads {
     pub(super) template: CommandTemplate,
     /// Ticket picker key (`new_key`); `None` leaves the picker off.
     pub(super) new_key: Option<crate::config::ActionKeybinds>,
+    /// Thread search key (`search_key`); `None` leaves the dialog off.
+    pub(super) search_key: Option<crate::config::ActionKeybinds>,
     /// `new_command`, with `{ticket}` still in it.
     pub(super) new_command: String,
     /// `project_command`, with `{dir}` still in it.
@@ -45,6 +47,10 @@ impl ClientThreads {
                 diagnostic = Some(error);
                 None
             });
+            let search_key = config.search_keybinds().unwrap_or_else(|error| {
+                diagnostic = Some(error);
+                None
+            });
             Self {
                 url: config.url.trim().trim_end_matches('/').to_owned(),
                 machine: config.machine.trim().to_owned(),
@@ -54,6 +60,7 @@ impl ClientThreads {
                 project_command: config.project_command.trim().to_owned(),
                 project_editor_command: config.project_editor_command.trim().to_owned(),
                 new_key,
+                search_key,
             }
         } else {
             Self::default()
@@ -61,6 +68,9 @@ impl ClientThreads {
         super::fork_threads_feed::ensure_reader(&threads.url, threads.new_key.is_some());
         if threads.new_key.is_none() {
             super::fork_tickets::close_picker();
+        }
+        if threads.search_key.is_none() {
+            super::fork_search::close_search();
         }
         if let Ok(mut view) = VIEW.write() {
             view.enabled = threads.enabled();
@@ -1267,6 +1277,8 @@ pub(super) enum OpenTarget {
     NewForProject(String),
     /// By project id: the editor (`project_editor_command`), no thread.
     EditProject(String),
+    /// A thread from the search dialog, which the listed ones may lack.
+    SearchHit(Box<ThreadRow>),
 }
 
 /// An open waiting for its machine to become the shown one.
@@ -1365,22 +1377,32 @@ impl ClientShellState {
     /// pane that shows it, restarts the workspace's thread pane on it, or adds
     /// one; a thread without a workspace gets one first.
     pub(super) fn fork_threads_open(&mut self, thread_id: &str, outcome: &mut ClientShellInput) {
-        let Some(endpoint_id) = self.fork_threads_machine(outcome) else {
-            return;
-        };
-        let view = view();
-        let template = self.config.threads.template.clone();
-        let plan = self
-            .fork_threads_snapshot(&endpoint_id)
-            .and_then(|snapshot| plan_open(snapshot, &template, &view.rows, thread_id));
-        let command = template.command_for(thread_id);
-        self.fork_threads_run(
-            endpoint_id,
-            plan,
-            command,
+        self.fork_threads_open_from(
+            &view().rows,
+            thread_id,
             OpenTarget::Thread(thread_id.to_owned()),
             outcome,
         );
+    }
+
+    /// Opens the thread `thread_id` of `rows`; `target` repeats the open once
+    /// the thread machine is shown.
+    pub(super) fn fork_threads_open_from(
+        &mut self,
+        rows: &[ThreadRow],
+        thread_id: &str,
+        target: OpenTarget,
+        outcome: &mut ClientShellInput,
+    ) {
+        let Some(endpoint_id) = self.fork_threads_machine(outcome) else {
+            return;
+        };
+        let template = self.config.threads.template.clone();
+        let plan = self
+            .fork_threads_snapshot(&endpoint_id)
+            .and_then(|snapshot| plan_open(snapshot, &template, rows, thread_id));
+        let command = template.command_for(thread_id);
+        self.fork_threads_run(endpoint_id, plan, command, target, outcome);
     }
 
     /// The thread machine's endpoint; a notice when no such machine exists.
@@ -1481,6 +1503,7 @@ impl ClientShellState {
         if !self.config.threads.enabled() {
             return;
         }
+        self.fork_search_tick(outcome);
         let changed = refresh_view();
         self.fork_threads_follow_close(outcome);
         let due = clock_tick(inbox::now_millis(), changed);
@@ -1503,6 +1526,7 @@ impl ClientShellState {
             Some(OpenTarget::NewForTicket(label)) => self.fork_tickets_open(&label, outcome),
             Some(OpenTarget::NewForProject(id)) => self.fork_projects_open(&id, false, outcome),
             Some(OpenTarget::EditProject(id)) => self.fork_projects_open(&id, true, outcome),
+            Some(OpenTarget::SearchHit(row)) => self.fork_search_open(*row, outcome),
             None => {}
         }
     }

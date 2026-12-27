@@ -320,6 +320,9 @@ pub(super) fn picker_open() -> bool {
 /// Text-commit and paste hook: committed text goes into the open picker's
 /// filter. Returns false when the picker is closed.
 pub(super) fn insert_picker_text(text: &str) -> bool {
+    if super::fork_search::insert_search_text(text) {
+        return true;
+    }
     let Ok(mut guard) = PICKER.lock() else {
         return false;
     };
@@ -431,6 +434,10 @@ impl ClientShellState {
         dispatch: crate::input::KeybindDispatch,
         outcome: &mut ClientShellInput,
     ) -> bool {
+        // The search dialog shares the picker's hooks.
+        if self.fork_search_key(key, dispatch, outcome) {
+            return true;
+        }
         let Some(keys) = self.config.threads.new_key.as_ref() else {
             return false;
         };
@@ -455,6 +462,9 @@ impl ClientShellState {
         outcome: &mut ClientShellInput,
     ) -> bool {
         use crossterm::event::{KeyEventKind, KeyModifiers};
+        if self.fork_search_dialog_key(key, outcome) {
+            return true;
+        }
         if !picker_open() {
             return false;
         }
@@ -528,6 +538,9 @@ impl ClientShellState {
         mouse: &crossterm::event::MouseEvent,
         outcome: &mut ClientShellInput,
     ) -> bool {
+        if self.fork_search_mouse(mouse, outcome) {
+            return true;
+        }
         if !picker_open() {
             return false;
         }
@@ -654,6 +667,7 @@ impl ClientShellState {
         frame: &mut FrameData,
         occlusion: &mut crate::kitty_graphics::surface::Occlusion,
     ) {
+        self.fork_search_compose(frame, occlusion);
         if self.overlay.is_some() {
             return;
         }

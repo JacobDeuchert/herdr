@@ -3,7 +3,9 @@ use super::*;
 mod settings_overlay;
 mod worktree_overlays;
 // fork: FORK.md 0005
+mod fork_search_overlay;
 mod fork_tickets_overlay;
+pub(in crate::client::shell) use fork_search_overlay::fork_render_search;
 pub(in crate::client::shell) use fork_tickets_overlay::fork_render_ticket_picker;
 
 #[derive(Default)]

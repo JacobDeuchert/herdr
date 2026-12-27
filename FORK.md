@@ -855,6 +855,52 @@ real tkd, t3t or devvm yet.
 
 ---
 
+### 0005 addendum: thread search (`[ui.threads] search_key`)
+
+Part of 0005; reapply it after the ticket picker, whose hooks it shares.
+Added 2026-12-27.
+
+local files (new, fork-only):
+
+- `src/client/shell/fork_search.rs` — query terms, highlighting, dialog
+  state, keys, debounced request, open
+- `src/client/shell/fork_search_overlay.rs` — the overlay (child of
+  `overlays.rs`)
+- `src/client/shell/tests/fork_search.rs`
+
+touched upstream files: only the `mod` lines (`src/client/shell.rs`,
+`overlays.rs`, `tests/mod.rs`) and the `render.rs` re-export. Key, text,
+mouse and composition come through the `fork_tickets_*` hooks, which ask the
+search dialog first; the timer through `fork_threads_tick`.
+
+```toml
+[ui.threads]
+search_key = "prefix+s"   # empty (default): off
+
+[keys]
+settings = ""             # optional: prefix+s is upstream's settings key
+```
+
+- Data: `GET <url>/api/search?q=…` (tkd): items of `/api/sessions` plus
+  `match: {source, snippet, message_at}`, in rank order: title, branch and
+  ticket label matches, then t3code's full-text message matches. Archived
+  threads, subagents and side chats are not searched.
+- Sent 150 ms after the last edit, from 2 characters on, one request at a
+  time, from a background thread; the client timer picks up the answer. The
+  old hits stay on screen meanwhile, but Enter ignores them.
+- Enter opens the thread like its sidebar row (`fork_threads_open_from`). The
+  hit carries its own session (`OpenTarget::SearchHit`), because the thread
+  list is capped at `MAX_ROWS` and old threads are not in it. After a failed
+  search Enter asks again.
+- Like `new_key`, `search_key` is matched before the regular bindings, so it
+  wins over `keys.settings` even when that is left bound.
+
+known gaps: opens the thread at its end, not at the matching message (`t3t`
+has no such option). Clicks do not select hits (a press closes). A thread
+beyond the list cap opens as a normal, not hidden, workspace.
+
+verification: `cargo nextest run --locked search_ tickets threads`
+
 ### 0005 addendum: settle a thread when closing its pane
 
 `[ui.threads] settle_command` is an optional client-side argv array, e.g.

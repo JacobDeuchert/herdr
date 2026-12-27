@@ -17,6 +17,7 @@
 //! before it reaches the UI. Thread ids end up in a shell command, so rows
 //! whose id is not `[A-Za-z0-9_.:-]{1,128}` are dropped.
 
+use super::fork_search::{MatchSource, SearchHit};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -445,67 +446,92 @@ fn fallback_inbox(
     }
 }
 
+/// Reads one session; `None` when it is malformed or its id is unusable.
+fn parse_session(item: serde_json::Value) -> Option<ThreadRow> {
+    let session = serde_json::from_value::<WireSession>(item).ok()?;
+    let id = session.id.filter(|id| valid_thread_id(id))?;
+    let ticket = session.ticket.and_then(|ticket| {
+        let id = ticket.id.as_ref().and_then(ticket_id)?;
+        let label = sanitize_text(ticket.label.as_deref().unwrap_or_default());
+        Some(ThreadTicket {
+            label: if label.is_empty() { id.clone() } else { label },
+            title: sanitize_text(ticket.title.as_deref().unwrap_or_default()),
+            id,
+        })
+    });
+    let status = ThreadStatus::parse(session.status.as_deref().unwrap_or_default());
+    let created_at = timestamp(session.created_at.as_ref());
+    let mut inbox = match session
+        .inbox
+        .as_ref()
+        .and_then(serde_json::Value::as_object)
+    {
+        Some(inbox) => parse_inbox(inbox),
+        None => fallback_inbox(
+            status,
+            session.pending_kind.as_deref(),
+            created_at,
+            timestamp(session.updated_at.as_ref()),
+        ),
+    };
+    inbox.created_at = inbox.created_at.or(created_at);
+    Some(ThreadRow {
+        id,
+        ticket,
+        status,
+        agent: sanitize_text(session.agent.as_deref().unwrap_or_default()),
+        model: sanitize_text(session.model.as_deref().unwrap_or_default()),
+        title: sanitize_text(session.title.as_deref().unwrap_or_default()),
+        cwd: session
+            .cwd
+            .filter(|cwd| !cwd.chars().any(char::is_control) && cwd.starts_with('/'))
+            .unwrap_or_default(),
+        branch: sanitize_text(session.branch.as_deref().unwrap_or_default()),
+        inbox,
+    })
+}
+
 /// Parses `GET /api/sessions`: a JSON array. Unknown fields are ignored;
 /// malformed items and items with unusable ids are skipped.
 pub(crate) fn parse_sessions(body: &[u8]) -> Result<Vec<ThreadRow>, String> {
     let items: Vec<serde_json::Value> = serde_json::from_slice(body)
         .map_err(|error| format!("thread list is not a JSON array: {error}"))?;
-    let mut rows = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for item in items {
-        if rows.len() >= MAX_ROWS {
-            break;
-        }
-        let Ok(session) = serde_json::from_value::<WireSession>(item) else {
-            continue;
-        };
-        let Some(id) = session.id.filter(|id| valid_thread_id(id)) else {
-            continue;
-        };
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        let ticket = session.ticket.and_then(|ticket| {
-            let id = ticket.id.as_ref().and_then(ticket_id)?;
-            let label = sanitize_text(ticket.label.as_deref().unwrap_or_default());
-            Some(ThreadTicket {
-                label: if label.is_empty() { id.clone() } else { label },
-                title: sanitize_text(ticket.title.as_deref().unwrap_or_default()),
-                id,
+    Ok(items
+        .into_iter()
+        .filter_map(parse_session)
+        .filter(|row| seen.insert(row.id.clone()))
+        .take(MAX_ROWS)
+        .collect())
+}
+
+/// Parses `GET /api/search`: sessions in rank order, each with a `match`.
+pub(crate) fn parse_search(body: &[u8]) -> Result<Vec<SearchHit>, String> {
+    let items: Vec<serde_json::Value> = serde_json::from_slice(body)
+        .map_err(|error| format!("search result is not a JSON array: {error}"))?;
+    let mut seen = std::collections::HashSet::new();
+    Ok(items
+        .into_iter()
+        .filter_map(|item| {
+            let found = item
+                .get("match")
+                .and_then(serde_json::Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let source = match found.get("source").and_then(serde_json::Value::as_str) {
+                Some("user") => Some(MatchSource::User),
+                Some("assistant") => Some(MatchSource::Agent),
+                _ => None,
+            };
+            Some(SearchHit {
+                row: parse_session(item)?,
+                excerpt: source.zip(text(&found, "snippet").filter(|text| !text.is_empty())),
+                message_at: timestamp(found.get("message_at")),
             })
-        });
-        let status = ThreadStatus::parse(session.status.as_deref().unwrap_or_default());
-        let created_at = timestamp(session.created_at.as_ref());
-        let mut inbox = match session
-            .inbox
-            .as_ref()
-            .and_then(serde_json::Value::as_object)
-        {
-            Some(inbox) => parse_inbox(inbox),
-            None => fallback_inbox(
-                status,
-                session.pending_kind.as_deref(),
-                created_at,
-                timestamp(session.updated_at.as_ref()),
-            ),
-        };
-        inbox.created_at = inbox.created_at.or(created_at);
-        rows.push(ThreadRow {
-            id,
-            ticket,
-            status,
-            agent: sanitize_text(session.agent.as_deref().unwrap_or_default()),
-            model: sanitize_text(session.model.as_deref().unwrap_or_default()),
-            title: sanitize_text(session.title.as_deref().unwrap_or_default()),
-            cwd: session
-                .cwd
-                .filter(|cwd| !cwd.chars().any(char::is_control) && cwd.starts_with('/'))
-                .unwrap_or_default(),
-            branch: sanitize_text(session.branch.as_deref().unwrap_or_default()),
-            inbox,
-        });
-    }
-    Ok(rows)
+        })
+        .filter(|hit| seen.insert(hit.row.id.clone()))
+        .take(MAX_ROWS)
+        .collect())
 }
 
 /// `http://host[:port][/base]`, the only URL shape the reader supports.
@@ -709,6 +735,27 @@ pub(crate) fn fetch_projects(
     url: &HttpUrl,
 ) -> Result<Vec<super::fork_tickets::ProjectRow>, String> {
     super::fork_tickets::parse_projects(&fetch_body(url, "/api/projects")?)
+}
+
+/// Percent-encodes a query parameter value.
+fn encode_query(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// fork: thread search (FORK.md 0005).
+pub(crate) fn fetch_search(url: &HttpUrl, query: &str) -> Result<Vec<SearchHit>, String> {
+    let path = format!("/api/search?q={}", encode_query(query));
+    // The query is on screen already; keep it out of the message.
+    let body = fetch_body(url, &path).map_err(|error| error.replace(&format!("{path}: "), ""))?;
+    parse_search(&body)
 }
 
 /// Incremental server-sent-events parser. Yields `(event, data)` per

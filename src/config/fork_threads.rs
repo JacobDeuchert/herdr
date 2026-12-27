@@ -7,6 +7,7 @@
 //!
 //! `new_key` opens a ticket picker; picking a ticket starts a new thread for
 //! it with `new_command`. Empty `new_key` (the default) leaves it off.
+//! `search_key` opens a full-text search over all threads the same way.
 
 use serde::{Deserialize, Serialize};
 
@@ -59,6 +60,9 @@ pub struct ThreadsConfig {
     /// Command shift+enter on a project runs instead (an editor, not a
     /// thread); `{dir}` as in `project_command`. Its workspace is no draft.
     pub project_editor_command: String,
+    /// Binding that opens the thread search, e.g. "prefix+s". Empty
+    /// (default) leaves it off. Reads `GET <url>/api/search?q=…`.
+    pub search_key: String,
 }
 
 impl Default for ThreadsConfig {
@@ -72,6 +76,7 @@ impl Default for ThreadsConfig {
             new_command: DEFAULT_NEW_COMMAND.into(),
             project_command: DEFAULT_PROJECT_COMMAND.into(),
             project_editor_command: DEFAULT_PROJECT_EDITOR_COMMAND.into(),
+            search_key: String::new(),
         }
     }
 }
@@ -134,6 +139,18 @@ impl ThreadsConfig {
             .map(Some)
             .map_err(|_| format!("invalid ui.threads.new_key: {key}; ticket picker disabled"))
     }
+
+    /// Parsed `search_key`, or a diagnostic. `None` when the key is unset or
+    /// the thread list is off.
+    pub fn search_keybinds(&self) -> Result<Option<super::ActionKeybinds>, String> {
+        let key = self.search_key.trim();
+        if key.is_empty() || !self.enabled() {
+            return Ok(None);
+        }
+        super::ActionKeybinds::from_labels(&[key.to_string()])
+            .map(Some)
+            .map_err(|_| format!("invalid ui.threads.search_key: {key}; thread search disabled"))
+    }
 }
 
 #[cfg(test)]
@@ -186,6 +203,23 @@ mod tests {
             ..ThreadsConfig::default()
         };
         assert!(threads_off.new_keybinds().unwrap().is_none());
+    }
+
+    #[test]
+    fn threads_config_parses_the_search_key() {
+        assert!(ThreadsConfig::default()
+            .search_keybinds()
+            .unwrap()
+            .is_none());
+        let mut config = ThreadsConfig {
+            search_key: "prefix+s".into(),
+            ..ThreadsConfig::default()
+        };
+        assert!(config.search_keybinds().unwrap().is_none(), "threads off");
+        config.url = "http://h:1".into();
+        assert!(config.search_keybinds().unwrap().is_some());
+        config.search_key = "prefix+".into();
+        assert!(config.search_keybinds().is_err());
     }
 
     #[test]
