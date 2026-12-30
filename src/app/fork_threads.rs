@@ -49,6 +49,10 @@ pub(crate) const DRAFT_TOKEN: &str = "fork.draft";
 /// editor holds text): the draft has something worth keeping. No dot, so
 /// `pane.report_metadata` accepts it.
 pub(crate) const DRAFT_PROMPT_TOKEN: &str = "draft_prompt";
+/// Pane token (set over the API by t3t after Shift+Enter sent a prompt, with
+/// a short TTL): asks the client to focus the topmost inbox thread. Every new
+/// value is one request.
+pub(crate) const FOCUS_NEXT_TOKEN: &str = "focus_next";
 const MAX_SESSIONS: usize = 64;
 const MAX_COMMAND_BYTES: usize = 4096;
 

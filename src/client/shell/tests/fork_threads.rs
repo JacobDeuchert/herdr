@@ -1570,3 +1570,81 @@ fn threads_close_keeps_focus_when_the_shown_thread_workspace_did_not_close() {
         None
     );
 }
+
+// --- focus after a prompt sent with Shift+Enter ----------------------------
+
+/// `projected` with a `focus_next` request on the pane of `thread`.
+fn with_focus_next(
+    mut projected: ClientShellSnapshot,
+    thread: &str,
+    request: &str,
+) -> ClientShellSnapshot {
+    let pane = format!("pane_{thread}");
+    projected
+        .agents
+        .iter_mut()
+        .find(|agent| agent.pane_id == pane)
+        .expect("thread pane")
+        .tokens
+        .push((
+            crate::app::FORK_FOCUS_NEXT_TOKEN.to_owned(),
+            request.to_owned(),
+        ));
+    projected
+}
+
+#[test]
+fn threads_focus_next_moves_once_to_the_topmost_other_inbox_thread() {
+    // Display order t2, t4, t3, t1; t2 sent the prompt and still looks idle.
+    let shown = || thread_workspaces(&["t1", "t2", "t3", "t4"], "t2");
+    assert_eq!(
+        focus_after(
+            sample_threads(),
+            shown(),
+            with_focus_next(shown(), "t2", "1")
+        )
+        .as_deref(),
+        Some("pane_t4")
+    );
+    // Back on the pane before the token expired: the request is spent.
+    assert_eq!(
+        focus_after(
+            sample_threads(),
+            shown(),
+            with_focus_next(shown(), "t2", "1")
+        ),
+        None
+    );
+    // The next prompt is a new request.
+    assert_eq!(
+        focus_after(
+            sample_threads(),
+            shown(),
+            with_focus_next(shown(), "t2", "2")
+        )
+        .as_deref(),
+        Some("pane_t4")
+    );
+}
+
+#[test]
+fn threads_focus_next_stays_without_a_candidate_or_off_screen() {
+    // The only other thread with a pane works.
+    let mut rows = sample_threads();
+    rows[2].inbox.working = true;
+    let shown = || thread_workspaces(&["t2", "t3"], "t2");
+    assert_eq!(
+        focus_after(rows, shown(), with_focus_next(shown(), "t2", "1")),
+        None
+    );
+    // The user already left the pane that sent the prompt.
+    let shown = || thread_workspaces(&["t2", "t3", "t4"], "t3");
+    assert_eq!(
+        focus_after(
+            sample_threads(),
+            shown(),
+            with_focus_next(shown(), "t2", "2")
+        ),
+        None
+    );
+}

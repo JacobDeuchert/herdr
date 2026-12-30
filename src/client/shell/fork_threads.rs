@@ -1313,6 +1313,9 @@ struct WatchedWorkspace {
 
 static WATCHED: std::sync::Mutex<Option<WatchedWorkspace>> = std::sync::Mutex::new(None);
 
+/// The last `focus_next` request acted on, so each one moves the focus once.
+static LAST_FOCUS_NEXT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 /// The pane of the topmost inbox thread (pinned, then active, in display
 /// order, also past the inbox cap) that has one and is not in `closed`.
 /// Working, snoozed and settled threads never qualify.
@@ -1506,6 +1509,7 @@ impl ClientShellState {
         self.fork_search_tick(outcome);
         let changed = refresh_view();
         self.fork_threads_follow_close(outcome);
+        self.fork_threads_focus_next(outcome);
         let due = clock_tick(inbox::now_millis(), changed);
         outcome.repaint |= changed || due;
         let ready = {
@@ -1594,16 +1598,64 @@ impl ClientShellState {
         {
             return;
         }
-        // An open the user asked for is still on its way.
+        self.focus_top_inbox_thread(endpoint_id, &last.threads, outcome);
+    }
+
+    /// When the pane on screen carries a new `focus_next` request (t3t sent a
+    /// prompt with Shift+Enter), moves the focus to the topmost inbox thread
+    /// with a pane, never the one just sent to.
+    fn fork_threads_focus_next(&mut self, outcome: &mut ClientShellInput) {
+        let threads = &self.config.threads;
+        let Some((endpoint_id, snapshot)) = machine_endpoint_id(&threads.machine, &self.endpoints)
+            .filter(|endpoint_id| *endpoint_id == self.active_endpoint_id)
+            .zip(self.snapshot.as_deref())
+        else {
+            return;
+        };
+        // Only the pane on screen counts: once the user went elsewhere, stay there.
+        let Some(request) = snapshot
+            .agents
+            .iter()
+            .find(|agent| Some(&agent.pane_id) == snapshot.focused_pane_id.as_ref())
+            .and_then(|agent| token(&agent.tokens, crate::app::FORK_FOCUS_NEXT_TOKEN))
+        else {
+            return;
+        };
+        let Ok(mut last) = LAST_FOCUS_NEXT.lock() else {
+            return;
+        };
+        if last.as_deref() == Some(request) {
+            return;
+        }
+        *last = Some(request.to_owned());
+        drop(last);
+        // The list may not show the sent thread as working yet.
+        let sent: Vec<String> = shown_thread(snapshot, &threads.template)
+            .into_iter()
+            .collect();
+        self.focus_top_inbox_thread(endpoint_id, &sent, outcome);
+    }
+
+    /// Focuses the topmost inbox thread with a pane, `skip` left out. Without
+    /// one, or while an open the user asked for is on its way, nothing moves.
+    fn focus_top_inbox_thread(
+        &mut self,
+        endpoint_id: ClientEndpointId,
+        skip: &[String],
+        outcome: &mut ClientShellInput,
+    ) {
         if PENDING.lock().is_ok_and(|pending| pending.is_some()) {
             return;
         }
+        let Some(snapshot) = self.snapshot.as_deref() else {
+            return;
+        };
         let pane_id = next_inbox_pane(
             snapshot,
-            &threads.template,
+            &self.config.threads.template,
             &view().rows,
             inbox::now_millis(),
-            &last.threads,
+            skip,
         );
         let Some(pane_id) = pane_id else {
             return;

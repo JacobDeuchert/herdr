@@ -568,6 +568,11 @@ command = "t3t -r {thread}"      # pane command; {thread} = thread id
   screen, a server restart and a moved pane move nothing.
   `fork_threads_follow_close` compares snapshots in `fork_threads_tick`, so
   the server's neighbour gets the focus for up to one client tick (100 ms).
+- Focus after a send (2026-12-30, client only): t3t's Shift+Enter sets the
+  pane token `focus_next` (`pane.report_metadata`, new value per request,
+  short TTL) once the server took the prompt. If that pane is on screen, the
+  client focuses the topmost inbox thread by the same rules, skipping the
+  thread just sent to; no candidate moves nothing (`fork_threads_focus_next`).
 - Hiding: `workspace_entries` drops a workspace whose history names a thread
   that is listed (any machine, by content). When none of its threads is
   listed any more it is a normal workspace again. Nothing closes.
