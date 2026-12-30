@@ -219,7 +219,7 @@ pub(crate) fn render_sidebar(
         buffer,
         area,
         Some(snapshot),
-        state.active_endpoint_id.is_local(),
+        state,
         config,
         hits,
     );

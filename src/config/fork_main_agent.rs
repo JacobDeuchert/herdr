@@ -1,6 +1,6 @@
 //! fork: `[ui.main_agent]`, the pinned Main agent row (FORK.md 0004).
 //!
-//! The client hides the local workspace labelled `workspace` from every
+//! The client hides the workspace labelled `workspace` from every
 //! workspace list and draws one pinned row for it at the top of the expanded
 //! sidebar instead. `key` toggles between that workspace and the place the
 //! client showed before. Creating and restarting the workspace is not herdr's
@@ -11,9 +11,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct MainAgentConfig {
-    /// Label of the local workspace that holds the Main agent. Empty disables
+    /// Label of the workspace that holds the Main agent. Empty disables
     /// the pinned row, the hiding, and the key.
     pub workspace: String,
+    /// Label of the saved SSH machine whose server owns that workspace.
+    /// Empty means the local server.
+    pub machine: String,
     /// Text shown in the pinned row. Default: the workspace label.
     pub title: String,
     /// Binding that toggles between Main and the previous location, e.g.
@@ -72,6 +75,7 @@ mod tests {
     fn main_agent_config_rejects_bad_key() {
         let config = MainAgentConfig {
             workspace: "Main".into(),
+            machine: String::new(),
             title: String::new(),
             key: "prefix+".into(),
         };

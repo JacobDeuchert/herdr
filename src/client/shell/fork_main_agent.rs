@@ -1,9 +1,9 @@
 //! fork: pinned Main agent row (FORK.md 0004).
 //!
 //! `[ui.main_agent] workspace = "<label>"` names a workspace on the local
-//! server. The client hides it from every workspace list, draws one pinned row
-//! for it at the top of the expanded sidebar, and binds `key` to toggle
-//! between it and the previously shown workspace, on whichever machine that
+//! server, or on the saved machine labelled `machine`. The client hides it
+//! from every workspace list, draws one pinned row for it at the top of the
+//! expanded sidebar, and binds `key` to toggle between it and the previously shown workspace, on whichever machine that
 //! was. herdr does not start the workspace; a plugin does that over the CLI.
 //!
 //! The hidden label sits in a process-wide cell instead of being threaded
@@ -22,6 +22,7 @@ pub(super) const PINNED_ROWS: u16 = 2;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ClientMainAgent {
     pub(super) workspace: String,
+    pub(super) machine: String,
     pub(super) title: String,
     pub(super) key: Option<crate::config::ActionKeybinds>,
 }
@@ -40,6 +41,7 @@ impl ClientMainAgent {
             } else {
                 String::new()
             },
+            machine: config.machine.trim().to_string(),
             title: config.display_title().to_string(),
             key,
         };
@@ -79,21 +81,26 @@ fn main_workspace<'a>(
         .find(|workspace| workspace.label == label)
 }
 
-/// The local server's snapshot: the active one while local is shown,
-/// otherwise the copy the client keeps for the local endpoint.
-pub(super) fn local_snapshot<'a>(
+/// The snapshot of the server that owns Main, and whether the client is
+/// showing that server: the active snapshot while it is, otherwise the copy
+/// the client keeps for that endpoint.
+fn main_server<'a>(
+    machine: &str,
     active: Option<&'a ClientShellSnapshot>,
     active_endpoint_id: &ClientEndpointId,
     endpoints: &'a [ClientShellEndpoint],
-) -> Option<&'a ClientShellSnapshot> {
-    active
-        .filter(|_| active_endpoint_id.is_local())
-        .or_else(|| {
-            endpoints
-                .iter()
-                .find(|endpoint| endpoint.endpoint_id.is_local())
-                .and_then(|endpoint| endpoint.snapshot.as_deref())
-        })
+) -> (Option<&'a ClientShellSnapshot>, bool) {
+    let Some(endpoint_id) = super::fork_threads::machine_endpoint_id(machine, endpoints) else {
+        return (None, false);
+    };
+    let shown = endpoint_id == *active_endpoint_id;
+    let snapshot = active.filter(|_| shown).or_else(|| {
+        endpoints
+            .iter()
+            .find(|endpoint| endpoint.endpoint_id == endpoint_id)
+            .and_then(|endpoint| endpoint.snapshot.as_deref())
+    });
+    (snapshot, shown)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,8 +114,8 @@ pub(super) struct MainAgentHit {
 pub(super) fn render_pinned_row(
     buffer: &mut Buffer,
     area: Rect,
-    local: Option<&ClientShellSnapshot>,
-    showing_local: bool,
+    active: Option<&ClientShellSnapshot>,
+    state: &super::render::ShellRenderState<'_>,
     config: &ClientShellConfig,
     hits: &mut ShellHitMap,
 ) -> Rect {
@@ -118,8 +125,14 @@ pub(super) fn render_pinned_row(
         return area;
     }
     let palette = &config.palette;
-    let workspace = local.and_then(|snapshot| main_workspace(snapshot, &main.workspace));
-    let focused = showing_local && workspace.is_some_and(|workspace| workspace.focused);
+    let (snapshot, shown) = main_server(
+        &main.machine,
+        active,
+        state.active_endpoint_id,
+        state.endpoints,
+    );
+    let workspace = snapshot.and_then(|snapshot| main_workspace(snapshot, &main.workspace));
+    let focused = shown && workspace.is_some_and(|workspace| workspace.focused);
     // The last column is the sidebar divider.
     let row = Rect::new(area.x, area.y, area.width.saturating_sub(1), 1);
     if focused {
@@ -179,22 +192,29 @@ pub(super) fn render_pinned_row(
 }
 
 impl ClientShellState {
-    fn fork_main_agent_workspace_id(&self) -> Option<String> {
-        let snapshot = local_snapshot(
+    fn fork_main_agent_server(&self) -> (Option<&ClientShellSnapshot>, bool) {
+        main_server(
+            &self.config.main_agent.machine,
             self.snapshot.as_deref(),
             &self.active_endpoint_id,
             &self.endpoints,
-        )?;
-        main_workspace(snapshot, &self.config.main_agent.workspace)
-            .map(|workspace| workspace.workspace_id.clone())
+        )
+    }
+
+    /// Where Main is, when its workspace exists.
+    fn fork_main_agent_location(&self) -> Option<(ClientEndpointId, String)> {
+        let main = &self.config.main_agent;
+        let endpoint_id = super::fork_threads::machine_endpoint_id(&main.machine, &self.endpoints)?;
+        let workspace = main_workspace(self.fork_main_agent_server().0?, &main.workspace)?;
+        Some((endpoint_id, workspace.workspace_id.clone()))
     }
 
     fn fork_main_agent_is_shown(&self) -> bool {
-        self.active_endpoint_id.is_local()
-            && self.snapshot.as_deref().is_some_and(|snapshot| {
-                main_workspace(snapshot, &self.config.main_agent.workspace)
-                    .is_some_and(|workspace| workspace.focused)
-            })
+        let (snapshot, shown) = self.fork_main_agent_server();
+        shown
+            && snapshot
+                .and_then(|snapshot| main_workspace(snapshot, &self.config.main_agent.workspace))
+                .is_some_and(|workspace| workspace.focused)
     }
 
     /// Shows Main, remembering where the client was so the key can return.
@@ -202,15 +222,21 @@ impl ClientShellState {
         if self.fork_main_agent_is_shown() {
             return;
         }
-        let Some(workspace_id) = self.fork_main_agent_workspace_id() else {
+        let Some((endpoint_id, workspace_id)) = self.fork_main_agent_location() else {
+            let main = &self.config.main_agent;
+            let message = if main.machine.is_empty() {
+                format!("No local workspace labelled \"{}\"", main.workspace)
+            } else {
+                format!(
+                    "No workspace labelled \"{}\" on machine \"{}\"",
+                    main.workspace, main.machine
+                )
+            };
             self.push_endpoint_notice(
                 ClientEndpointNoticeKind::Unavailable,
                 "main_agent_missing",
                 "Main agent not running",
-                format!(
-                    "No local workspace labelled \"{}\"",
-                    self.config.main_agent.workspace
-                ),
+                message,
             );
             outcome.repaint = true;
             return;
@@ -221,7 +247,7 @@ impl ClientShellState {
             .and_then(|snapshot| snapshot.focused_workspace_id.clone())
             .map(|workspace_id| (self.active_endpoint_id.clone(), workspace_id));
         self.focus_or_activate(
-            ClientEndpointId::Local,
+            endpoint_id,
             ClientEndpointFocusTarget::Workspace(workspace_id),
             outcome,
         );

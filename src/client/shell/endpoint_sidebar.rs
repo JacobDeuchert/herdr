@@ -256,12 +256,8 @@ pub(super) fn render_expanded(
     let area = super::fork_main_agent::render_pinned_row(
         buffer,
         area,
-        super::fork_main_agent::local_snapshot(
-            active_snapshot,
-            state.active_endpoint_id,
-            state.endpoints,
-        ),
-        state.active_endpoint_id.is_local(),
+        active_snapshot,
+        state,
         config,
         hits,
     );

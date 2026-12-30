@@ -316,7 +316,8 @@ behaviour:
 
 ```toml
 [ui.main_agent]
-workspace = "Main"   # label of a local workspace; empty (default) disables everything
+workspace = "Main"   # label of a workspace; empty (default) disables everything
+machine = ""         # saved machine label whose server owns it; empty = local server
 title = ""           # row text, defaults to the label
 key = "prefix+m"     # toggle; empty leaves it unbound
 ```
@@ -325,11 +326,12 @@ key = "prefix+m"     # toggle; empty leaves it unbound
   every expanded list, navigation, mouse and mobile path goes through.
 - `render_pinned_row` takes two rows off the top of both expanded sidebars
   (local-only `render_sidebar` and the multi-machine `render_expanded`):
-  `◆ <title> … running`, or `◇ … stopped` when the local server has no such
-  workspace. Highlighted while it is the shown workspace on the local server.
+  `◆ <title> … running`, or `◇ … stopped` when the owning server (`machine`,
+  else local) has no such workspace, or no machine has that label.
+  Highlighted while it is the workspace shown on that server.
 - Click or `key` while elsewhere: remember `(endpoint, workspace)` and
-  `focus_or_activate(Local, Workspace(main))`, so it also switches away from a
-  remote machine. `key` on Main: return to the remembered place.
+  `focus_or_activate(<owning server>, Workspace(main))`, so it also switches
+  machines. `key` on Main: return to the remembered place.
 - `herdr main-agent show` (API `client.main_agent.show`): the local server
   forwards an endpoint control (`fork.main-agent.show.v1`) to its client
   shell, which shows Main like a click does: never toggles away, and works
@@ -340,10 +342,12 @@ key = "prefix+m"     # toggle; empty leaves it unbound
   (the client presents this server, not another machine) and the
   `workspace_id` / `workspace_label` of the client's view on this server.
   Main is showing when `active` and the label is Main. Read from server
-  state, no round trip to the client.
+  state, no round trip to the client. It describes the server it is asked on:
+  with `machine` set, ask that machine's server (over SSH; `--machine` does
+  not forward `main-agent`). `show` still goes to the local server.
 - Missing workspace: an `Unavailable` notice, nothing else. herdr never
-  creates or restarts it; the `local.main-agent` plugin in nixos-work does
-  that over the CLI.
+  creates or restarts it; the `local.main-agent` plugin in nixos-dev does
+  that over the CLI (Main runs on the dev VM, workflow-hub D47).
 - The key is matched before the regular bindings in Terminal and Prefix mode
   only (not in copy mode, navigate or resize). It is not part of `[keys]`, so
   `herdr config check`, the keybinding help and the settings UI do not list it.
@@ -362,9 +366,9 @@ workspace labelled `Main` is hidden too.
 known gaps: the collapsed sidebars (`render_collapsed_sidebar`,
 `endpoint_sidebar::render_collapsed`) iterate `snapshot.workspaces` directly,
 so Main shows there as a normal entry and has no pinned row. The navigator
-(`goto`) and the workspace picker are not filtered either. No agent status:
-Main runs behind `docker exec`, which herdr cannot detect, and the container
-gets no herdr socket (D20/D36).
+(`goto`) and the workspace picker are not filtered either. The pinned row shows no agent status.
+With `machine` set, a local workspace with the same label is hidden and has
+no row.
 
 conflict risk: medium. Each hook is one or a few lines, but `render_sidebar`,
 `render_expanded`, the mouse press handler and `route_key` are hot upstream
