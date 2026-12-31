@@ -175,7 +175,9 @@ pub(crate) fn fork_render_ticket_picker(
                 continue;
             }
         };
-        let status_color = match ticket.status.as_str() {
+        let status_text = ticket.status_text();
+        let status_color = match status_text {
+            "reviewing" => p.mauve,
             "in-progress" => p.yellow,
             "in-review" => p.teal,
             "ready" => p.green,
@@ -197,7 +199,7 @@ pub(crate) fn fork_render_ticket_picker(
         let mut x = rect.x + 1;
         put_text(b, x, rect.y, label_width, &ticket.label, style);
         x += label_width + 1;
-        put_text(b, x, rect.y, 11, &ticket.status, status_style);
+        put_text(b, x, rect.y, 11, status_text, status_style);
         x += 12;
         put_text(
             b,

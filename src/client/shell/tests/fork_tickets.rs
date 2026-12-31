@@ -206,6 +206,28 @@ fn tickets_decode_the_service_shape_and_drop_closed_and_unsafe_items() {
 }
 
 #[test]
+fn tickets_tell_reviews_of_others_from_own_work_in_review() {
+    let tickets = parse_tickets(
+        br#"[
+          {"label":"t5","title":"a","kind":"r","status":"in-progress"},
+          {"label":"t4","title":"a","kind":"r","status":"in-review"},
+          {"label":"t3","title":"a","kind":"f","status":"in-review"},
+          {"label":"t2","title":"a","status":"in-progress"},
+          {"label":"t1","title":"a","kind":"r","status":"todo"}
+        ]"#,
+    )
+    .unwrap();
+    let texts = tickets
+        .iter()
+        .map(TicketRow::status_text)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        texts,
+        ["reviewing", "reviewing", "in-review", "in-progress", "todo"]
+    );
+}
+
+#[test]
 fn tickets_park_ready_and_planning_above_todo() {
     let list = TicketList {
         tickets: parse_tickets(

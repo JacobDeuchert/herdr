@@ -40,6 +40,8 @@ pub(crate) struct TicketRow {
     pub(crate) label: String,
     pub(crate) title: String,
     pub(crate) status: String,
+    /// tk kind `r`: a review of someone else's work.
+    pub(crate) review_only: bool,
     /// External reference, e.g. `redmine:3745`.
     pub(crate) ext_ref: Option<String>,
     /// Ticket dir (absolute), `None` for parked tickets.
@@ -49,6 +51,15 @@ pub(crate) struct TicketRow {
 impl TicketRow {
     fn number(&self) -> u64 {
         self.label[1..].parse().unwrap_or(0)
+    }
+
+    /// Status column text. A started review-only ticket reads `reviewing`, so
+    /// it stands apart from own work that is `in-review` with others.
+    pub(crate) fn status_text(&self) -> &str {
+        match self.status.as_str() {
+            "in-progress" | "in-review" if self.review_only => "reviewing",
+            status => status,
+        }
     }
 
     /// Parked: implementation not started (ready, planning, todo or draft).
@@ -185,6 +196,7 @@ struct WireTicket {
     label: Option<String>,
     title: Option<String>,
     status: Option<String>,
+    kind: Option<String>,
     #[serde(rename = "extRef")]
     ext_ref: Option<String>,
     dir: Option<String>,
@@ -216,6 +228,7 @@ pub(crate) fn parse_tickets(body: &[u8]) -> Result<Vec<TicketRow>, String> {
             label,
             title: sanitize_text(ticket.title.as_deref().unwrap_or_default()),
             status,
+            review_only: ticket.kind.as_deref() == Some("r"),
             ext_ref: ticket
                 .ext_ref
                 .map(|value| sanitize_text(&value))

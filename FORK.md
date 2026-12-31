@@ -737,6 +737,10 @@ project_editor_command = "cd {dir} && exec nvim"      # default; shift+enter on 
   dropped; so are items whose `label` is not `t<digits>` (it ends up in a
   shell command line). Title, status and `extRef` are sanitized like thread
   titles; `dir` is kept only when absolute and free of control characters.
+- Reviews (added 2026-12-31): a started ticket of kind `r` (review-only)
+  shows `reviewing` in mauve instead of its status, so reviews of others'
+  work differ from own tickets in `in-review` (teal). Display only: order
+  and tk's status are unchanged.
 - Projects (added 2026-11-17): the reader also fetches `GET
   <url>/api/projects` (tkd: t3 projects that are not ticket dirs, most
   recently active first) after the tickets; a failing fetch keeps the last
