@@ -745,7 +745,8 @@ project_editor_command = "cd {dir} && exec nvim"      # default; shift+enter on 
   are dropped; an empty title becomes the root's last component.
 - Order: started tickets (in-progress / in-review, then any other
   non-parked status), then a dim, unselectable `parked` header and the
-  parked ones (todo, then draft); label number descending inside each; then
+  parked ones (ready, planning, todo, draft; ready and planning added
+  2026-12-31); label number descending inside each; then
   a dim `projects` header and the projects in the service's order. A header
   is left out when its group is empty after filtering. The filter also
   matches project titles and roots; the count reads `N tickets · M

@@ -51,19 +51,24 @@ impl TicketRow {
         self.label[1..].parse().unwrap_or(0)
     }
 
-    /// Parked: not started yet (draft or todo, no worktree). The picker
-    /// lists parked tickets in their own group below the started ones.
+    /// Parked: implementation not started (ready, planning, todo or draft).
+    /// The picker lists these in their own group below the started ones.
     pub(crate) fn parked(&self) -> bool {
-        matches!(self.status.as_str(), "todo" | "draft")
+        matches!(
+            self.status.as_str(),
+            "ready" | "planning" | "todo" | "draft"
+        )
     }
 
     /// Picker order: started (in progress / in review, then any other
-    /// status), then parked (todo, then draft).
+    /// status), then parked (ready, planning, todo, draft).
     fn rank(&self) -> u8 {
         match self.status.as_str() {
             "in-progress" | "in-review" => 0,
-            "todo" => 2,
-            "draft" => 3,
+            "ready" => 2,
+            "planning" => 3,
+            "todo" => 4,
+            "draft" => 5,
             _ => 1,
         }
     }

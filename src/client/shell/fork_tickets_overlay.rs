@@ -178,6 +178,8 @@ pub(crate) fn fork_render_ticket_picker(
         let status_color = match ticket.status.as_str() {
             "in-progress" => p.yellow,
             "in-review" => p.teal,
+            "ready" => p.green,
+            "planning" => p.blue,
             "todo" => p.text,
             _ => p.overlay0,
         };

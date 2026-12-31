@@ -206,6 +206,38 @@ fn tickets_decode_the_service_shape_and_drop_closed_and_unsafe_items() {
 }
 
 #[test]
+fn tickets_park_ready_and_planning_above_todo() {
+    let list = TicketList {
+        tickets: parse_tickets(
+            br#"[
+              {"label":"t1","title":"a","status":"draft"},
+              {"label":"t2","title":"a","status":"ready"},
+              {"label":"t3","title":"a","status":"todo"},
+              {"label":"t4","title":"a","status":"planning","dir":"/w/t4"},
+              {"label":"t5","title":"a","status":"in-progress"}
+            ]"#,
+        )
+        .unwrap()
+        .into(),
+        ..list()
+    };
+    let items = picker_items(&list, "a");
+    let tickets = filter_tickets(&list.tickets, "");
+    assert_eq!(
+        labels(&list.tickets, &tickets),
+        ["t5", "t2", "t4", "t3", "t1"]
+    );
+    assert_eq!(
+        picker_lines(&list, &items)[..3],
+        [
+            PickerLine::Item(0),
+            PickerLine::ParkedHeader,
+            PickerLine::Item(1)
+        ]
+    );
+}
+
+#[test]
 fn tickets_filter_on_label_title_and_ref() {
     let tickets = tickets();
     assert_eq!(labels(&tickets, &filter_tickets(&tickets, "")).len(), 5);
