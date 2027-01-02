@@ -602,18 +602,25 @@ fn tickets_open_on_another_machine_waits_for_it() {
 
     // Not ready yet: the tick does nothing.
     let mut outcome = ClientShellInput::default();
-    state.fork_threads_tick(&mut outcome);
+    state.fork_threads_tick(true, &mut outcome);
     assert!(outcome.actions.is_empty());
     assert!(fork_threads::pending_open_for_test().is_some());
 
-    // The VM is shown and its surface is up: the tick finishes the open.
+    // The VM is shown and its surface is up.
     assert!(state.activate_endpoint_projection(&remote));
     let mut vm_surface = surface();
     vm_surface.boot_id = "vm-boot".into();
     state.set_pane_surface(vm_surface);
     set_tickets();
+    // Shown, but the input fence is still closed: the open stays pending.
     let mut outcome = ClientShellInput::default();
-    state.fork_threads_tick(&mut outcome);
+    state.fork_threads_tick(false, &mut outcome);
+    assert!(outcome.actions.is_empty(), "{:?}", outcome.actions);
+    assert!(fork_threads::pending_open_for_test().is_some());
+
+    // The fence opened: the tick finishes the open.
+    let mut outcome = ClientShellInput::default();
+    state.fork_threads_tick(true, &mut outcome);
     let params = run_command(&outcome);
     assert_eq!(params.command, r#"d="$(tk dir t6)" && cd "$d" && exec t3t"#);
     assert_eq!((params.replace_pane_id, params.workspace_id), (None, None));

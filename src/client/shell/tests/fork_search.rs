@@ -241,7 +241,7 @@ fn search_open_waits_for_another_machine() {
     vm_surface.boot_id = "vm-boot".into();
     state.set_pane_surface(vm_surface);
     let mut outcome = ClientShellInput::default();
-    state.fork_threads_tick(&mut outcome);
+    state.fork_threads_tick(true, &mut outcome);
     assert_eq!(run_command(&outcome).command, "t3t -r far");
 }
 
@@ -278,13 +278,13 @@ fn search_sends_the_query_after_a_typing_pause() {
     open_search(&mut state);
     type_text(&mut state, "a b&ü");
     // Still typing: nothing is sent.
-    state.fork_threads_tick(&mut ClientShellInput::default());
+    state.fork_threads_tick(true, &mut ClientShellInput::default());
     assert!(requests.try_recv().is_err());
     let deadline = Instant::now() + Duration::from_secs(10);
     while !screen(&mut state).contains("2 threads") {
         assert!(Instant::now() < deadline, "no answer");
         std::thread::sleep(Duration::from_millis(20));
-        state.fork_threads_tick(&mut ClientShellInput::default());
+        state.fork_threads_tick(true, &mut ClientShellInput::default());
     }
     assert_eq!(
         requests.try_recv().unwrap(),

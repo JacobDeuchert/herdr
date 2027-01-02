@@ -1456,15 +1456,15 @@ fn focus_after(
     state.set_snapshot(Box::new(before));
     state.set_pane_surface(surface());
     let mut outcome = ClientShellInput::default();
-    state.fork_threads_tick(&mut outcome);
-    state.fork_threads_tick(&mut outcome);
+    state.fork_threads_tick(true, &mut outcome);
+    state.fork_threads_tick(true, &mut outcome);
     assert!(outcome.actions.is_empty(), "{:?}", outcome.actions);
     state.set_snapshot(Box::new(after));
-    state.fork_threads_tick(&mut outcome);
+    state.fork_threads_tick(true, &mut outcome);
     let moved = focused_pane(&outcome);
     // Once per close, even while the server has not answered yet.
     let mut again = ClientShellInput::default();
-    state.fork_threads_tick(&mut again);
+    state.fork_threads_tick(true, &mut again);
     assert!(again.actions.is_empty(), "{:?}", again.actions);
     moved
 }

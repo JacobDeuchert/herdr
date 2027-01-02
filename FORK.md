@@ -424,7 +424,7 @@ touched upstream files (each hook is marked `// fork: FORK.md 0005`):
 | `src/client/shell/actions.rs` | `record_binding`, just before `handle_endpoint_navigation` | `fork_threads_agent_action` |
 | `src/client/shell/input.rs` | top of `indexed_navigation_target_exists`; top of `route_navigate_key`, before the Esc/prefix cancel; inside that cancel | `fork_threads_target_exists`; `fork_threads_navigate_key`; clear the cursor |
 | `src/client/shell/mouse.rs` | left press, after the 0004 click hook | `fork_threads_click` |
-| `src/client/mod.rs` | `ClientLoopEvent::Timer`, next to `tick_notifications` | `shell.fork_threads_tick(&mut outcome)` |
+| `src/client/mod.rs` | `ClientLoopEvent::Timer`, next to `tick_notifications` | `shell.fork_threads_tick(write_stream.active_surface_available(), &mut outcome)` |
 | `src/client/shell/tests/mod.rs` | test `mod` list | `mod fork_threads;` |
 | `src/app/mod.rs` | `mod` list; after `pub use state::{…}` | `mod fork_threads;`, re-export the two token keys |
 | `src/app/mod.rs` | `new` and `new_from_handoff`, just before `refresh_restored_workspace_git_metadata()` | `app.state.fork_seed_restored_sessions()` (2026-11-27) |

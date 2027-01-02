@@ -1500,8 +1500,14 @@ impl ClientShellState {
 
     /// Client timer hook: picks up a new thread list, re-evaluates the clock
     /// (snooze ends, relative times) only when its next change is due, and
-    /// finishes an open that waited for its machine.
-    pub(crate) fn fork_threads_tick(&mut self, outcome: &mut ClientShellInput) {
+    /// finishes an open that waited for its machine. `surface_available` is the
+    /// registry's input fence: a machine switch shows the target before the
+    /// fence opens, and a command sent in between is cancelled.
+    pub(crate) fn fork_threads_tick(
+        &mut self,
+        surface_available: bool,
+        outcome: &mut ClientShellInput,
+    ) {
         self.poll_settle_close(outcome);
         if !self.config.threads.enabled() {
             return;
@@ -1521,7 +1527,9 @@ impl ClientShellState {
                     *pending = None;
                     None
                 }
-                Some(open) if self.fork_threads_ready(&open.endpoint_id) => pending.take(),
+                Some(open) if surface_available && self.fork_threads_ready(&open.endpoint_id) => {
+                    pending.take()
+                }
                 _ => None,
             }
         };

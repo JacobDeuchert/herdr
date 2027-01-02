@@ -2363,7 +2363,10 @@ async fn run_client_loop(
                         }
                         let (effects, notification_repaint) = shell.tick_notifications(now);
                         // fork: FORK.md 0005
-                        shell.fork_threads_tick(&mut outcome);
+                        shell.fork_threads_tick(
+                            write_stream.active_surface_available(),
+                            &mut outcome,
+                        );
                         outcome.repaint |= notification_repaint
                             | shell.tick_copy_feedback(now)
                             | shell.tick_workspace_highlight(now)
